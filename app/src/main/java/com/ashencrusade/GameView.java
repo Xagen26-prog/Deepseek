@@ -18,6 +18,7 @@ public class GameView extends SurfaceView implements Runnable {
     static final int SCENE_MENU=0, SCENE_CLASS=1, SCENE_SPEC=2, SCENE_CITY=3, SCENE_DUNGEON=4,
                      SCENE_INV=5, SCENE_TALENTS=6, SCENE_SMITH=7, SCENE_JEWELER=8, SCENE_TAVERN=9, SCENE_DEAD=10;
     static final float WORLD_W=2400, WORLD_H=2400;
+    static final int ORANGE = Color.rgb(255, 165, 0);
 
     Thread thread; volatile boolean running; SurfaceHolder holder;
     Context ctx; SharedPreferences prefs;
@@ -87,7 +88,7 @@ public class GameView extends SurfaceView implements Runnable {
             Canvas c = holder.lockCanvas();
             if (c != null) {
                 W = c.getWidth(); H = c.getHeight();
-                try { draw(c); } catch (Exception e) { e.printStackTrace(); }
+                try { render(c); } catch (Exception e) { e.printStackTrace(); }
                 holder.unlockCanvasAndPost(c);
             }
         }
@@ -118,7 +119,6 @@ public class GameView extends SurfaceView implements Runnable {
     void updateDungeon(float dt) {
         if (hero == null || hero.hp <= 0) { sound.play("dead"); scene = SCENE_DEAD; return; }
 
-        // Regen
         hero.hp = Math.min(hero.maxHp, hero.hp + hero.regen*dt);
         for (Companion c : companions) {
             if (c.heal > 0) {
@@ -130,7 +130,6 @@ public class GameView extends SurfaceView implements Runnable {
             }
         }
 
-        // Movement
         float dx = hero.tx - hero.x, dy = hero.ty - hero.y;
         float d = (float)Math.sqrt(dx*dx+dy*dy);
         if (d > 5) {
@@ -145,7 +144,6 @@ public class GameView extends SurfaceView implements Runnable {
         camX = clamp(hero.x - W/2f, 0, Math.max(0, WORLD_W-W));
         camY = clamp(hero.y - H/2f, 0, Math.max(0, WORLD_H-H));
 
-        // Attack
         hero.atkCd -= dt;
         if (hero.atkCd <= 0) {
             Enemy t = nearestEnemy(hero.x, hero.y);
@@ -162,7 +160,6 @@ public class GameView extends SurfaceView implements Runnable {
         }
         if (hero.rallyTimer > 0) hero.rallyTimer -= dt;
 
-        // Companions
         for (int i = companions.size()-1; i >= 0; i--) {
             Companion c = companions.get(i);
             if (c.temporary) {
@@ -184,14 +181,12 @@ public class GameView extends SurfaceView implements Runnable {
             }
         }
 
-        // Spawning
         spawnTimer -= dt;
         if (spawnTimer <= 0 && enemies.size() < 10 && wave < 3) {
             spawnEnemy();
             spawnTimer = 1.4f - dungeonTier*0.1f;
         }
 
-        // Enemy update
         for (int i=enemies.size()-1; i>=0; i--) {
             Enemy e = enemies.get(i);
             updateEnemy(e, dt);
@@ -211,7 +206,6 @@ public class GameView extends SurfaceView implements Runnable {
             }
         }
 
-        // Pools
         for (int i=pools.size()-1; i>=0; i--) {
             Pool pl = pools.get(i);
             pl.life -= dt;
@@ -219,15 +213,16 @@ public class GameView extends SurfaceView implements Runnable {
             if (pl.life <= 0) { pools.remove(i); continue; }
             float hx=pl.x-hero.x, hy=pl.y-hero.y;
             if (hx*hx+hy*hy < pl.r*pl.r && pl.hitCd <= 0) {
-                hero.hp -= pl.dmg;
-                fnums.add(new FNum(hero.x, hero.y-30, pl.dmg, true, true));
+                if (!pl.isTrap) {
+                    hero.hp -= pl.dmg;
+                    fnums.add(new FNum(hero.x, hero.y-30, pl.dmg, true, true));
+                    shake = Math.max(shake, 0.2f);
+                }
                 pl.hitCd = 0.5f;
-                shake = Math.max(shake, 0.2f);
             }
             if (pl.hitCd > 0) pl.hitCd -= dt;
         }
 
-        // Projectiles
         for (int i=projs.size()-1; i>=0; i--) {
             Proj pr = projs.get(i);
             pr.x += pr.vx*dt; pr.y += pr.vy*dt; pr.life -= dt;
@@ -245,7 +240,6 @@ public class GameView extends SurfaceView implements Runnable {
                     projs.remove(i);
                 }
             } else {
-                boolean hit = false;
                 for (Enemy e : enemies) {
                     float ex=pr.x-e.x, ey=pr.y-e.y;
                     if (ex*ex+ey*ey < e.r*e.r) {
@@ -253,9 +247,7 @@ public class GameView extends SurfaceView implements Runnable {
                         e.flash = 0.15f;
                         explode(pr.x, pr.y, pr.color, 3);
                         fnums.add(new FNum(e.x, e.y-20, pr.dmg, pr.crit, false));
-                        // Lifesteal
                         if (hero.lifesteal > 0) hero.hp = Math.min(hero.maxHp, hero.hp + pr.dmg * hero.lifesteal);
-                        // Chain lightning
                         if (pr.fromPlayer && hero.chainChance > 0 && rng.nextFloat() < hero.chainChance) {
                             Enemy n = secondNearest(e.x, e.y, e);
                             if (n != null) {
@@ -263,11 +255,8 @@ public class GameView extends SurfaceView implements Runnable {
                                 projs.add(new Proj(e.x, e.y, (n.x-e.x)*3, (n.y-e.y)*3, pr.dmg*0.5f, Color.CYAN, false, false));
                             }
                         }
-                        if (!pr.pierce) { projs.remove(i); hit = true; break; }
+                        if (!pr.pierce) { projs.remove(i); break; }
                     }
-                }
-                if (!hit && pr.pierce) {
-                    // continue
                 }
             }
         }
@@ -285,6 +274,8 @@ public class GameView extends SurfaceView implements Runnable {
 
     void updateEnemy(Enemy e, float dt) {
         e.flash -= dt;
+        if (e.slowTimer > 0) e.slowTimer -= dt;
+        float slow = e.slowTimer > 0 ? 0.5f : 1f;
         float dx=hero.x-e.x, dy=hero.y-e.y;
         float d=(float)Math.sqrt(dx*dx+dy*dy)+0.01f;
 
@@ -292,13 +283,13 @@ public class GameView extends SurfaceView implements Runnable {
 
         switch (e.type) {
             case 0: e.atkCd -= dt; if (e.atkCd<=0) { e.x+=dx/d*80; e.y+=dy/d*80; e.atkCd=0.7f; } break;
-            case 1: e.x+=dx/d*e.speed*dt; e.y+=dy/d*e.speed*dt; break;
+            case 1: e.x+=dx/d*e.speed*slow*dt; e.y+=dy/d*e.speed*slow*dt; break;
             case 2:
-                if (d>220) { e.x+=dx/d*e.speed*dt; e.y+=dy/d*e.speed*dt; }
+                if (d>220) { e.x+=dx/d*e.speed*slow*dt; e.y+=dy/d*e.speed*slow*dt; }
                 e.atkCd -= dt;
                 if (e.atkCd<=0) { projs.add(new Proj(e.x,e.y,dx/d*240,dy/d*240,e.dmg,Color.WHITE,true,false)); e.atkCd=1.8f; }
                 break;
-            case 3: e.x+=dx/d*e.speed*1.6f*dt; e.y+=dy/d*e.speed*1.6f*dt; break;
+            case 3: e.x+=dx/d*e.speed*1.6f*slow*dt; e.y+=dy/d*e.speed*1.6f*slow*dt; break;
             case 4:
                 e.atkCd -= dt;
                 if (e.atkCd<=0) {
@@ -307,10 +298,10 @@ public class GameView extends SurfaceView implements Runnable {
                     e.y=clamp(hero.y+(float)Math.sin(a)*200, 50, WORLD_H-50);
                     e.atkCd=3f; explode(e.x,e.y,e.color,8);
                 }
-                e.x+=dx/d*e.speed*dt; e.y+=dy/d*e.speed*dt;
+                e.x+=dx/d*e.speed*slow*dt; e.y+=dy/d*e.speed*slow*dt;
                 break;
             case 5:
-                if (d>260) { e.x+=dx/d*e.speed*dt; e.y+=dy/d*e.speed*dt; }
+                if (d>260) { e.x+=dx/d*e.speed*slow*dt; e.y+=dy/d*e.speed*slow*dt; }
                 e.atkCd -= dt;
                 if (e.atkCd<=0) {
                     float base=(float)Math.atan2(dy,dx);
@@ -319,7 +310,7 @@ public class GameView extends SurfaceView implements Runnable {
                 }
                 break;
             case 6:
-                e.x+=dx/d*e.speed*dt; e.y+=dy/d*e.speed*dt;
+                e.x+=dx/d*e.speed*slow*dt; e.y+=dy/d*e.speed*slow*dt;
                 e.atkCd -= dt;
                 if (e.atkCd<=0) {
                     for (Enemy o : enemies) {
@@ -329,14 +320,14 @@ public class GameView extends SurfaceView implements Runnable {
                     e.atkCd=3f;
                 }
                 break;
-            case 7: e.x+=dx/d*e.speed*0.5f*dt; e.y+=dy/d*e.speed*0.5f*dt; break;
+            case 7: e.x+=dx/d*e.speed*0.5f*slow*dt; e.y+=dy/d*e.speed*0.5f*slow*dt; break;
         }
     }
 
     void updateBoss(Enemy e, float dt, float dx, float dy, float d) {
         e.atkCd -= dt;
         switch (e.bossType) {
-            case 0: // Summoner
+            case 0:
                 if (d > 250) { e.x+=dx/d*e.speed*dt; e.y+=dy/d*e.speed*dt; }
                 if (e.atkCd <= 0) {
                     for (int i=0;i<3;i++) {
@@ -351,7 +342,7 @@ public class GameView extends SurfaceView implements Runnable {
                     e.spellCd = 1.5f;
                 }
                 break;
-            case 1: // Charger
+            case 1:
                 e.chargeCd -= dt;
                 if (e.charging) {
                     e.x += e.chargeVx*dt; e.y += e.chargeVy*dt;
@@ -370,7 +361,7 @@ public class GameView extends SurfaceView implements Runnable {
                     }
                 }
                 break;
-            case 2: // Bomber (fire pools)
+            case 2:
                 if (d > 220) { e.x+=dx/d*e.speed*dt; e.y+=dy/d*e.speed*dt; }
                 if (e.atkCd <= 0) {
                     Pool pl = new Pool();
@@ -385,12 +376,12 @@ public class GameView extends SurfaceView implements Runnable {
                 if (e.spellCd <= 0) {
                     for (int i=0;i<6;i++) {
                         float a = i*1.05f + time;
-                        projs.add(new Proj(e.x,e.y,(float)Math.cos(a)*180,(float)Math.sin(a)*180,e.dmg*0.7f,Color.ORANGE,true,false));
+                        projs.add(new Proj(e.x,e.y,(float)Math.cos(a)*180,(float)Math.sin(a)*180,e.dmg*0.7f,ORANGE,true,false));
                     }
                     e.spellCd = 3f;
                 }
                 break;
-            case 3: // Caster (rotating orbs)
+            case 3:
                 if (d > 260) { e.x+=dx/d*e.speed*dt; e.y+=dy/d*e.speed*dt; }
                 e.spellCd -= dt;
                 if (e.spellCd <= 0) {
@@ -406,7 +397,7 @@ public class GameView extends SurfaceView implements Runnable {
                     e.atkCd = 1f;
                 }
                 break;
-            case 4: // Demon Lord
+            case 4:
                 boolean phase2 = e.hp < e.maxHp * 0.5f;
                 if (d > 180) { e.x+=dx/d*e.speed*dt; e.y+=dy/d*e.speed*dt; }
                 if (e.atkCd <= 0) {
@@ -573,7 +564,10 @@ public class GameView extends SurfaceView implements Runnable {
 
     void equipItem(Item it) {
         Item old = hero.equip[it.slot];
-        if (old != null) hero.removeItem(old);
+        if (old != null) {
+            hero.removeItem(old);
+            bag.add(old);
+        }
         hero.equip[it.slot] = it;
         hero.applyItem(it);
         bag.remove(it);
@@ -604,7 +598,7 @@ public class GameView extends SurfaceView implements Runnable {
     }
 
     void warriorAbility(int idx, Ability a) {
-        if (idx == 0) { // Whirlwind
+        if (idx == 0) {
             float dmg = hero.dmg * 2.5f * (hero.spec == 0 ? 1.5f : 1f);
             for (Enemy e : enemies) {
                 float ex=e.x-hero.x, ey=e.y-hero.y;
@@ -615,7 +609,7 @@ public class GameView extends SurfaceView implements Runnable {
             }
             explode(hero.x, hero.y, hero.color, 20);
             shake = 0.5f;
-        } else if (idx == 1) { // Charge
+        } else if (idx == 1) {
             float dx = hero.tx-hero.x, dy = hero.ty-hero.y;
             float d = (float)Math.sqrt(dx*dx+dy*dy);
             if (d > 10) {
@@ -633,7 +627,7 @@ public class GameView extends SurfaceView implements Runnable {
                 hero.x = nx; hero.y = ny;
                 explode(nx, ny, hero.color, 15);
             }
-        } else { // Rally
+        } else {
             float heal = hero.maxHp * (hero.spec == 1 ? 0.6f : 0.4f);
             hero.hp = Math.min(hero.maxHp, hero.hp + heal);
             hero.rallyTimer = 3f;
@@ -643,16 +637,16 @@ public class GameView extends SurfaceView implements Runnable {
     }
 
     void mageAbility(int idx, Ability a) {
-        if (idx == 0) { // Fireball
+        if (idx == 0) {
             Enemy t = nearestEnemy(hero.x, hero.y);
             float tx = t != null ? t.x : hero.tx;
             float ty = t != null ? t.y : hero.ty;
             float dx = tx-hero.x, dy = ty-hero.y;
             float d = (float)Math.sqrt(dx*dx+dy*dy)+0.01f;
             float dmg = hero.dmg * (hero.spec == 0 ? 4f : 3f);
-            projs.add(new Proj(hero.x, hero.y, dx/d*400, dy/d*400, dmg, Color.ORANGE, false, false));
-            explode(hero.x, hero.y, Color.ORANGE, 10);
-        } else if (idx == 1) { // Frost Nova
+            projs.add(new Proj(hero.x, hero.y, dx/d*400, dy/d*400, dmg, ORANGE, false, false));
+            explode(hero.x, hero.y, ORANGE, 10);
+        } else if (idx == 1) {
             float dmg = hero.dmg * 1.5f;
             float radius = hero.spec == 1 ? 280 : 200;
             for (Enemy e : enemies) {
@@ -664,7 +658,7 @@ public class GameView extends SurfaceView implements Runnable {
                 }
             }
             explode(hero.x, hero.y, Color.CYAN, 25);
-        } else { // Teleport
+        } else {
             hero.x = clamp(hero.tx, 40, WORLD_W-40);
             hero.y = clamp(hero.ty, 40, WORLD_H-40);
             explode(hero.x, hero.y, hero.color, 15);
@@ -672,7 +666,7 @@ public class GameView extends SurfaceView implements Runnable {
     }
 
     void hunterAbility(int idx, Ability a) {
-        if (idx == 0) { // Multi-shot
+        if (idx == 0) {
             int arrows = hero.spec == 0 ? 6 : 5;
             Enemy t = nearestEnemy(hero.x, hero.y);
             float tx = t != null ? t.x : hero.tx;
@@ -680,26 +674,26 @@ public class GameView extends SurfaceView implements Runnable {
             float base = (float)Math.atan2(ty-hero.y, tx-hero.x);
             float dmg = hero.dmg * 1.3f;
             for (int i=0;i<arrows;i++) {
-                float a = base + (i - arrows/2f) * 0.15f;
-                projs.add(new Proj(hero.x, hero.y, (float)Math.cos(a)*550, (float)Math.sin(a)*550, dmg, hero.color, false, false));
+                float ang = base + (i - arrows/2f) * 0.15f;
+                projs.add(new Proj(hero.x, hero.y, (float)Math.cos(ang)*550, (float)Math.sin(ang)*550, dmg, hero.color, false, false));
             }
-        } else if (idx == 1) { // Trap
+        } else if (idx == 1) {
             Pool pl = new Pool();
             pl.x = hero.x + (hero.tx-hero.x)*0.5f;
             pl.y = hero.y + (hero.ty-hero.y)*0.5f;
             pl.r = 60; pl.maxR = 60;
-            pl.dmg = 0; // we'll apply slow instead
+            pl.dmg = 0;
             pl.life = 5f; pl.hitCd = 1f;
             pl.isTrap = true;
             pools.add(pl);
-        } else { // Evasion
+        } else {
             hero.evadeTimer = hero.spec == 2 ? 4f : 3f;
             explode(hero.x, hero.y, Color.WHITE, 15);
         }
     }
 
     void necroAbility(int idx, Ability a) {
-        if (idx == 0) { // Summon Skeleton
+        if (idx == 0) {
             int count = hero.spec == 0 ? 2 : 1;
             for (int i=0;i<count;i++) {
                 Companion c = new Companion();
@@ -715,7 +709,7 @@ public class GameView extends SurfaceView implements Runnable {
                 c.heal = 0;
                 companions.add(c);
             }
-        } else if (idx == 1) { // Bone Spear
+        } else if (idx == 1) {
             Enemy t = nearestEnemy(hero.x, hero.y);
             float tx = t != null ? t.x : hero.tx;
             float ty = t != null ? t.y : hero.ty;
@@ -725,7 +719,7 @@ public class GameView extends SurfaceView implements Runnable {
             Proj pr = new Proj(hero.x, hero.y, dx/d*500, dy/d*500, dmg, Color.WHITE, false, false);
             pr.pierce = true;
             projs.add(pr);
-        } else { // Life Drain
+        } else {
             float radius = 200;
             float totalDmg = 0;
             for (Enemy e : enemies) {
@@ -810,7 +804,6 @@ public class GameView extends SurfaceView implements Runnable {
             }
             if (!overlap) rooms.add(r);
         }
-        // Connect adjacent rooms with L-corridors
         for (int i=0;i<rooms.size();i++) {
             for (int j=i+1;j<rooms.size();j++) {
                 Room a = rooms.get(i), b = rooms.get(j);
@@ -834,7 +827,7 @@ public class GameView extends SurfaceView implements Runnable {
     }
 
     // ===== DRAW =====
-    void draw(Canvas c) {
+    void render(Canvas c) {
         c.save();
         if (shake > 0) c.translate((rng.nextFloat()-0.5f)*shake*30, (rng.nextFloat()-0.5f)*shake*30);
         switch (scene) {
@@ -958,34 +951,30 @@ public class GameView extends SurfaceView implements Runnable {
             p.setColor(Color.WHITE); p.setAlpha(200);
             c.drawCircle(x+(float)Math.cos(a)*20, y+(float)Math.sin(a)*20, 4, p);
         }
+        p.setAlpha(255);
     }
 
     void drawDungeon(Canvas c) {
         c.drawColor(Color.rgb(15,12,20));
         c.save();
         c.translate(-camX, -camY);
-        // Corridors
         for (Corridor co : corridors) {
             p.setColor(Color.rgb(35,28,45));
             c.drawRect(co.x, co.y, co.x+co.w, co.y+co.h, p);
         }
-        // Rooms
         for (Room r : rooms) {
             p.setShader(new RadialGradient(r.cx, r.cy, r.w, Color.rgb(55,45,70), Color.rgb(25,18,35), Shader.TileMode.CLAMP));
             c.drawRect(r.x, r.y, r.x+r.w, r.y+r.h, p);
             p.setShader(null);
-            // Grid
             p.setColor(Color.rgb(80,70,100)); p.setAlpha(60);
             p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1);
             for (float gx=r.x;gx<=r.x+r.w;gx+=50) c.drawLine(gx, r.y, gx, r.y+r.h, p);
             for (float gy=r.y;gy<=r.y+r.h;gy+=50) c.drawLine(r.x, gy, r.x+r.w, gy, p);
-            // Walls
             p.setColor(Color.rgb(100,90,130)); p.setAlpha(200);
             p.setStrokeWidth(4);
             c.drawRect(r.x, r.y, r.x+r.w, r.y+r.h, p);
             p.setStyle(Paint.Style.FILL); p.setAlpha(255);
         }
-        // Pools
         for (Pool pl : pools) {
             if (pl.isTrap) {
                 p.setColor(Color.rgb(150,90,30)); p.setAlpha(180);
@@ -1000,31 +989,26 @@ public class GameView extends SurfaceView implements Runnable {
                 p.setColor(Color.YELLOW); p.setAlpha(180);
                 c.drawCircle(pl.x, pl.y, pl.r*0.7f, p);
             }
+            p.setAlpha(255);
         }
-        // Drops
         for (Drop d : drops) drawDrop(c, d);
-        // Enemies
         for (Enemy e : enemies) drawEnemy(c, e);
-        // Companions
         for (Companion comp : companions) drawCompanion(c, comp);
-        // Hero
         drawHero(c);
-        // Projectiles
         for (Proj pr : projs) {
             p.setColor(pr.color); p.setAlpha(150);
             p.setMaskFilter(new BlurMaskFilter(10, BlurMaskFilter.Blur.NORMAL));
             c.drawCircle(pr.x, pr.y, 14, p);
             p.setMaskFilter(null);
-            p.setColor(Color.WHITE);
+            p.setColor(Color.WHITE); p.setAlpha(255);
             c.drawCircle(pr.x, pr.y, 5, p);
         }
-        // Particles
         for (Part pa : parts) {
             float a = pa.life/pa.maxLife;
             p.setColor(pa.color); p.setAlpha((int)(255*a));
             c.drawCircle(pa.x, pa.y, 4*a+2, p);
         }
-        // Floating numbers
+        p.setAlpha(255);
         for (FNum f : fnums) {
             tp.setTextSize(f.big ? 50 : 30);
             tp.setColor(f.color);
@@ -1046,6 +1030,7 @@ public class GameView extends SurfaceView implements Runnable {
         p.setMaskFilter(new BlurMaskFilter(30, BlurMaskFilter.Blur.NORMAL));
         c.drawCircle(hero.x, hero.y, 45, p);
         p.setMaskFilter(null);
+        p.setAlpha(255);
         if (hero.evadeTimer > 0) { p.setColor(Color.CYAN); p.setAlpha(80); c.drawCircle(hero.x, hero.y, 55, p); p.setAlpha(255); }
         if (hero.rallyTimer > 0) { p.setColor(Color.GREEN); p.setAlpha(80); c.drawCircle(hero.x, hero.y, 50, p); p.setAlpha(255); }
         p.setColor(hero.color);
@@ -1188,12 +1173,10 @@ public class GameView extends SurfaceView implements Runnable {
         c.drawText("Gold "+gold, W-20, 45, tp);
         c.drawText("Wave "+wave+"/3", W-20, 90, tp);
         tp.setTextAlign(Paint.Align.CENTER);
-        // XP bar
         p.setColor(Color.rgb(30,30,50));
         c.drawRect(0, 130, W, 145, p);
         p.setColor(Color.rgb(100,200,255));
         c.drawRect(0, 130, W*(hero.xp/(float)hero.xpNeed), 145, p);
-        // Return
         drawButton(c, W-80, 60, 120, 70, "EXIT", Color.rgb(120,60,60));
     }
 
@@ -1206,16 +1189,13 @@ public class GameView extends SurfaceView implements Runnable {
             Ability a = hero.abilities[i];
             float cx = 40 + bw/2 + i*bw;
             boolean ready = a.timer <= 0;
-            // Button bg
             p.setColor(ready ? a.color : Color.rgb(60,60,60));
             c.drawRoundRect(new RectF(cx-bw/2+10, by-50, cx+bw/2-10, by+50), 15, 15, p);
-            // Cooldown overlay
             if (!ready) {
                 float pct = a.timer / a.cooldown;
                 p.setColor(Color.argb(180, 0,0,0));
                 c.drawRect(cx-bw/2+10, by-50, cx-bw/2+10 + (bw-20)*(1-pct), by+50, p);
             }
-            // Pulse when ready
             if (ready) {
                 p.setColor(a.color); p.setAlpha((int)(60+40*(float)Math.sin(time*5)));
                 p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(4);
@@ -1262,6 +1242,7 @@ public class GameView extends SurfaceView implements Runnable {
         }
         tp.setTextSize(28); tp.setColor(Color.WHITE); tp.setTextAlign(Paint.Align.LEFT);
         c.drawText("Bag ("+bag.size()+"/30):", 40, 950, tp);
+        tp.setTextAlign(Paint.Align.CENTER);
         for (int i=0;i<bag.size() && i<15;i++) {
             Item it = bag.get(i);
             float cx = 60 + (i%5)*200;
@@ -1274,7 +1255,6 @@ public class GameView extends SurfaceView implements Runnable {
             p.setStyle(Paint.Style.FILL);
             drawItemIcon(c, cx+90, cy+20, 35, it);
             tp.setTextSize(18); tp.setColor(it.rarityColor()); tp.setFakeBoldText(true);
-            tp.setTextAlign(Paint.Align.CENTER);
             c.drawText(it.name, cx+90, cy+90, tp);
             tp.setTextSize(14); tp.setColor(Color.LTGRAY); tp.setFakeBoldText(false);
             c.drawText(it.stats, cx+90, cy+115, tp);
@@ -1367,6 +1347,7 @@ public class GameView extends SurfaceView implements Runnable {
         c.drawRoundRect(new RectF(cx-w/2, cy-h/2, cx+w/2, cy+h/2), 15, 15, p);
         p.setColor(Color.argb(70,255,255,255));
         c.drawRoundRect(new RectF(cx-w/2, cy-h/2, cx+w/2, cy-h/4), 15, 15, p);
+        tp.setTextAlign(Paint.Align.CENTER);
         tp.setTextSize(h*0.4f); tp.setColor(Color.WHITE); tp.setFakeBoldText(true);
         tp.setShadowLayer(3,2,2,Color.BLACK);
         c.drawText(label, cx, cy+h*0.14f, tp);
@@ -1453,15 +1434,18 @@ public class GameView extends SurfaceView implements Runnable {
     }
 
     void handleDungeonTap(float x, float y) {
-        // Exit
         if (x > W-140 && y < 100) { scene = SCENE_CITY; saveGame(); return; }
-        // Ability bar
-        if (y > H - 170) {
+        if (y > H - 160) {
             float bw = (W - 80) / 3f;
-            int idx = (int)((x - 40) / bw);
-            if (idx >= 0 && idx < 3) { useAbility(idx); return; }
+            for (int i = 0; i < 3; i++) {
+                float cx = 40 + bw/2 + i*bw;
+                if (x > cx - bw/2 + 10 && x < cx + bw/2 - 10) {
+                    useAbility(i);
+                    return;
+                }
+            }
+            return;
         }
-        // Pickup
         for (int i=drops.size()-1;i>=0;i--) {
             Drop d = drops.get(i);
             if (Math.abs(d.x-(x+camX)) < 80 && Math.abs(d.y-(y+camY)) < 80) {
@@ -1469,7 +1453,6 @@ public class GameView extends SurfaceView implements Runnable {
                 return;
             }
         }
-        // Move
         if (hero != null) {
             hero.tx = clamp(x+camX, 40, WORLD_W-40);
             hero.ty = clamp(y+camY, 40, WORLD_H-40);
@@ -1526,7 +1509,6 @@ public class GameView extends SurfaceView implements Runnable {
             o.put("talentPoints", hero.talentPoints);
             o.put("gold", gold);
             o.put("kills", kills);
-            // Hero stats (rebuild from equipment)
             JSONObject hs = new JSONObject();
             hs.put("maxHp", hero.maxHp);
             hs.put("dmg", hero.dmg);
@@ -1537,18 +1519,15 @@ public class GameView extends SurfaceView implements Runnable {
             hs.put("armor", hero.armor);
             hs.put("goldMult", hero.goldMult);
             o.put("hero", hs);
-            // Equipment
             JSONArray eq = new JSONArray();
             for (Item it : hero.equip) {
                 if (it == null) eq.put(JSONObject.NULL);
                 else eq.put(itemToJson(it));
             }
             o.put("equip", eq);
-            // Bag
             JSONArray ba = new JSONArray();
             for (Item it : bag) ba.put(itemToJson(it));
             o.put("bag", ba);
-            // Talents ranks
             JSONArray tr = new JSONArray();
             for (Talent t : talents) tr.put(t.rank);
             o.put("talents", tr);
@@ -1646,6 +1625,7 @@ public class GameView extends SurfaceView implements Runnable {
 
         Hero(int c, int s) {
             classId = c; spec = s;
+            regen = 1; crit = 0; atkCd = 0; goldMult = 1;
             switch (c) {
                 case C_WARRIOR: maxHp=250; dmg=16; atkSpeed=0.5f; speed=200; color=Color.rgb(200,60,60); armor=0.15f; break;
                 case C_MAGE: maxHp=150; dmg=26; atkSpeed=0.7f; speed=180; color=Color.rgb(80,130,220); armor=0.05f; break;
@@ -1670,7 +1650,6 @@ public class GameView extends SurfaceView implements Runnable {
                 else { dmg*=1.2f; armor+=0.05f; }
             }
             hp = maxHp;
-            regen = 1; crit = 0; atkCd = 0; goldMult = 1;
             setupAbilities();
         }
 
@@ -1767,8 +1746,7 @@ public class GameView extends SurfaceView implements Runnable {
         String text;
         int color;
         boolean big;
-        FNum(float x, float y, float val, boolean crit, boolean hostile) { this(x,y,val,crit,hostile,false); }
-        FNum(float x, float y, float val, boolean crit, boolean hostile, boolean txt) {
+        FNum(float x, float y, float val, boolean crit, boolean hostile) {
             this.x=x; this.y=y;
             this.text = "-"+(int)val;
             this.color = hostile ? Color.RED : (crit ? Color.YELLOW : Color.WHITE);
@@ -1822,7 +1800,6 @@ public class GameView extends SurfaceView implements Runnable {
             if (it.rarity >= R_MAGIC) { it.dmg*=1.2f; it.hp*=1.2f; }
             if (it.rarity >= R_RARE) { it.dmg*=1.25f; it.hp*=1.25f; it.crit+=0.02f; }
             if (it.rarity == R_LEGEND) { it.dmg*=1.3f; it.hp*=1.3f; it.regen+=2; }
-            // Affixes
             int numAffixes = it.rarity == R_COMMON ? 0 : it.rarity == R_MAGIC ? 1 : it.rarity == R_RARE ? 2 : 3;
             String[] affixPool = {"of the Bear","of Fury","of Speed","of the Titan","of Flames","of Storms","of the Vampire"};
             for (int i=0;i<numAffixes;i++) {
