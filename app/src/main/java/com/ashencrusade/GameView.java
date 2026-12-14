@@ -37,13 +37,23 @@ public class GameView extends SurfaceView implements Runnable {
     List<Talent> talents=new ArrayList<>();
     List<FNum> fnums=new ArrayList<>();
     List<Item> bag=new ArrayList<>();
+    List<Interactable> cityInteractables=new ArrayList<>();
     int gold=0, kills=0, wave=0, dungeonTier=0;
+    int lastInteraction = -1;
+    int layoutW = -1, layoutH = -1;
     float spawnTimer=0, shake=0, time=0, camX=0, camY=0;
     SoundEngine sound;
     Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
     Paint tp=new Paint(Paint.ANTI_ALIAS_FLAG);
+    Paint overlayPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    Path tmpPath = new Path();
     int W=1080, H=1920;
     Random rng=new Random();
+
+    // Joystick
+    boolean joyActive = false;
+    float joyCx=0, joyCy=0, joyDx=0, joyDy=0;
+    static final float JOY_RADIUS = 130f;
 
     public GameView(Context context) {
         super(context);
@@ -78,42 +88,40 @@ public class GameView extends SurfaceView implements Runnable {
 
     // ===== LOOP =====
     public void run() {
-    long last = System.currentTimeMillis();
-    while (running) {
-        if (!holder.getSurface().isValid()) {
-            try { Thread.sleep(16); } catch (Exception e) {}
-            continue;
-        }
-        long now = System.currentTimeMillis();
-        float dt = Math.min(0.1f, (now - last) / 1000f);
-        last = now;
-        try { update(dt); } catch (Exception e) { e.printStackTrace(); }
-        Canvas c = holder.lockCanvas();
-        if (c != null) {
-            int cw = c.getWidth();
-            int ch = c.getHeight();
-            if (cw > 0 && ch > 0) { W = cw; H = ch; }
-            if (W > 0 && H > 0) {
-                try { render(c); } catch (Exception e) { e.printStackTrace(); }
+        long last = System.currentTimeMillis();
+        while (running) {
+            if (!holder.getSurface().isValid()) {
+                try { Thread.sleep(16); } catch (Exception e) {}
+                continue;
             }
-            holder.unlockCanvasAndPost(c);
+            long now = System.currentTimeMillis();
+            float dt = Math.min(0.1f, (now-last)/1000f);
+            last = now;
+            try { update(dt); } catch (Exception e) { e.printStackTrace(); }
+            Canvas c = holder.lockCanvas();
+            if (c != null) {
+                int cw = c.getWidth(), ch = c.getHeight();
+                if (cw > 0 && ch > 0) { W = cw; H = ch; }
+                if (W > 0 && H > 0) {
+                    try { render(c); } catch (Exception e) { e.printStackTrace(); }
+                }
+                holder.unlockCanvasAndPost(c);
+            }
         }
     }
-}
     public void resume() {
-    if (running) return;
-    running = true;
-    thread = new Thread(this);
-    thread.start();
-}
-
-public void pause() {
-    running = false;
-    if (thread != null) {
-        try { thread.join(); } catch (Exception e) {}
-        thread = null;
+        if (running) return;
+        running = true;
+        thread = new Thread(this);
+        thread.start();
     }
-}
+    public void pause() {
+        running = false;
+        if (thread != null) {
+            try { thread.join(); } catch (Exception e) {}
+            thread = null;
+        }
+    }
 
     // ===== UPDATE =====
     void update(float dt) {
@@ -133,8 +141,21 @@ public void pause() {
             for (Ability a : hero.abilities) if (a.timer > 0) a.timer -= dt;
         }
         if (scene == SCENE_DUNGEON) updateDungeon(dt);
+        else if (scene == SCENE_CITY) updateCity(dt);
     }
 
+    // ===== COLLISION =====
+    boolean isWalkable(float x, float y) {
+        for (Room r : rooms) {
+            if (x > r.x + 20 && x < r.x + r.w - 20 && y > r.y + 20 && y < r.y + r.h - 20) return true;
+        }
+        for (Corridor c : corridors) {
+            if (x > c.x + 14 && x < c.x + c.w - 14 && y > c.y + 14 && y < c.y + c.h - 14) return true;
+        }
+        return false;
+    }
+
+    // ===== DUNGEON UPDATE =====
     void updateDungeon(float dt) {
         if (hero == null || hero.hp <= 0) { sound.play("dead"); scene = SCENE_DEAD; return; }
 
@@ -149,20 +170,37 @@ public void pause() {
             }
         }
 
-        float dx = hero.tx - hero.x, dy = hero.ty - hero.y;
-        float d = (float)Math.sqrt(dx*dx+dy*dy);
-        if (d > 5) {
-            float spd = hero.speed * (hero.evadeTimer > 0 ? 1.5f : 1f);
-            hero.x += dx/d * spd * dt;
-            hero.y += dy/d * spd * dt;
+        // Movement by joystick + wall collision
+        float mag = (float)Math.sqrt(joyDx*joyDx + joyDy*joyDy);
+        float spd = hero.speed * (hero.evadeTimer > 0 ? 1.5f : 1f);
+        if (mag > 0.1f) {
+            float nx = hero.x + joyDx * spd * dt;
+            float ny = hero.y + joyDy * spd * dt;
+            nx = clamp(nx, 40, WORLD_W-40);
+            ny = clamp(ny, 40, WORLD_H-40);
+            if (isWalkable(nx, ny)) { hero.x = nx; hero.y = ny; }
+            else if (isWalkable(nx, hero.y)) { hero.x = nx; }
+            else if (isWalkable(hero.x, ny)) { hero.y = ny; }
+            hero.facing = (float)Math.atan2(joyDy, joyDx);
+        } else {
+            Enemy t = nearestEnemy(hero.x, hero.y);
+            if (t != null) hero.facing = (float)Math.atan2(t.y - hero.y, t.x - hero.x);
         }
-        hero.x = clamp(hero.x, 40, WORLD_W-40);
-        hero.y = clamp(hero.y, 40, WORLD_H-40);
+        hero.tx = hero.x + (float)Math.cos(hero.facing) * 100;
+        hero.ty = hero.y + (float)Math.sin(hero.facing) * 100;
         if (hero.evadeTimer > 0) hero.evadeTimer -= dt;
 
         camX = clamp(hero.x - W/2f, 0, Math.max(0, WORLD_W-W));
         camY = clamp(hero.y - H/2f, 0, Math.max(0, WORLD_H-H));
 
+        // Auto-pickup
+        for (int i = drops.size() - 1; i >= 0; i--) {
+            Drop d = drops.get(i);
+            float dx = d.x - hero.x, dy = d.y - hero.y;
+            if (dx*dx + dy*dy < 55*55) pickupDrop(d);
+        }
+
+        // Attack
         hero.atkCd -= dt;
         if (hero.atkCd <= 0) {
             Enemy t = nearestEnemy(hero.x, hero.y);
@@ -179,6 +217,7 @@ public void pause() {
         }
         if (hero.rallyTimer > 0) hero.rallyTimer -= dt;
 
+        // Companions
         for (int i = companions.size()-1; i >= 0; i--) {
             Companion c = companions.get(i);
             if (c.temporary) {
@@ -200,12 +239,14 @@ public void pause() {
             }
         }
 
+        // Spawning
         spawnTimer -= dt;
         if (spawnTimer <= 0 && enemies.size() < 10 && wave < 3) {
             spawnEnemy();
             spawnTimer = 1.4f - dungeonTier*0.1f;
         }
 
+        // Enemies
         for (int i=enemies.size()-1; i>=0; i--) {
             Enemy e = enemies.get(i);
             updateEnemy(e, dt);
@@ -216,7 +257,7 @@ public void pause() {
                 gainXp(e.isBoss ? 100 + dungeonTier*50 : 15 + dungeonTier*8);
                 sound.play(e.isBoss ? "boss" : "kill");
                 explode(e.x, e.y, e.color, e.isBoss ? 40 : 12);
-                if (e.isBoss) { shake = 1f; wave = 3; scene = SCENE_CITY; sound.play("levelup"); saveGame(); return; }
+                if (e.isBoss) { shake = 1f; sound.play("levelup"); returnToCity(); return; }
                 maybeDropItem(e.x, e.y, e.isBoss ? 3 : 1);
                 if (enemies.isEmpty()) {
                     if (wave < 2) { wave++; spawnTimer = 0.8f; }
@@ -225,6 +266,7 @@ public void pause() {
             }
         }
 
+        // Pools
         for (int i=pools.size()-1; i>=0; i--) {
             Pool pl = pools.get(i);
             pl.life -= dt;
@@ -242,6 +284,7 @@ public void pause() {
             if (pl.hitCd > 0) pl.hitCd -= dt;
         }
 
+        // Projectiles
         for (int i=projs.size()-1; i>=0; i--) {
             Proj pr = projs.get(i);
             pr.x += pr.vx*dt; pr.y += pr.vy*dt; pr.life -= dt;
@@ -459,14 +502,19 @@ public void pause() {
     }
 
     void spawnEnemy() {
+        if (rooms.isEmpty()) return;
+        Room r = null;
+        for (int tries = 0; tries < 6; tries++) {
+            Room cand = rooms.get(rng.nextInt(rooms.size()));
+            float dx = cand.cx - hero.x, dy = cand.cy - hero.y;
+            if (dx*dx + dy*dy > 400*400) { r = cand; break; }
+        }
+        if (r == null) r = rooms.get(rng.nextInt(rooms.size()));
+        float x = r.x + 60 + rng.nextFloat() * Math.max(1, r.w - 120);
+        float y = r.y + 60 + rng.nextFloat() * Math.max(1, r.h - 120);
+
         int maxT = Math.min(8, 2 + dungeonTier);
         int type = rng.nextInt(maxT);
-        float x, y;
-        int side = rng.nextInt(4);
-        if (side==0) { x=50+rng.nextInt((int)WORLD_W-100); y=50; }
-        else if (side==1) { x=50+rng.nextInt((int)WORLD_W-100); y=WORLD_H-50; }
-        else if (side==2) { x=50; y=50+rng.nextInt((int)WORLD_H-100); }
-        else { x=WORLD_W-50; y=50+rng.nextInt((int)WORLD_H-100); }
         Enemy e = new Enemy();
         e.x = x; e.y = y; e.type = type;
         float s = 1 + dungeonTier*0.7f + wave*0.15f;
@@ -494,10 +542,18 @@ public void pause() {
     }
 
     void spawnBoss() {
+        if (rooms.isEmpty()) return;
+        Room far = rooms.get(0);
+        float farD = 0;
+        for (Room r : rooms) {
+            float dx = r.cx - hero.x, dy = r.cy - hero.y;
+            float d = dx*dx + dy*dy;
+            if (d > farD) { farD = d; far = r; }
+        }
         Enemy b = new Enemy();
-        b.x = WORLD_W/2; b.y = 200;
+        b.x = far.cx; b.y = far.cy;
         b.isBoss = true;
-        b.bossType = dungeonTier;
+        b.bossType = Math.min(dungeonTier, 4);
         float s = 1 + dungeonTier*0.9f;
         b.maxHp = b.hp = 400*s;
         b.dmg = 18*s;
@@ -575,7 +631,7 @@ public void pause() {
     }
 
     void pickupDrop(Drop d) {
-        if (bag.size() >= 30) return;
+        if (bag.size() >= 15) return;
         bag.add(d.item);
         drops.remove(d);
         sound.play("item");
@@ -637,14 +693,16 @@ public void pause() {
                 float ny = hero.y + dy/d*range;
                 nx = clamp(nx, 40, WORLD_W-40);
                 ny = clamp(ny, 40, WORLD_H-40);
-                for (Enemy e : enemies) {
-                    if (Math.abs(e.x-nx) < 100 && Math.abs(e.y-ny) < 100) {
-                        e.hp -= hero.dmg*2; e.flash = 0.15f;
-                        fnums.add(new FNum(e.x, e.y-20, hero.dmg*2, false, false));
+                if (isWalkable(nx, ny)) {
+                    for (Enemy e : enemies) {
+                        if (Math.abs(e.x-nx) < 100 && Math.abs(e.y-ny) < 100) {
+                            e.hp -= hero.dmg*2; e.flash = 0.15f;
+                            fnums.add(new FNum(e.x, e.y-20, hero.dmg*2, false, false));
+                        }
                     }
+                    hero.x = nx; hero.y = ny;
+                    explode(nx, ny, hero.color, 15);
                 }
-                hero.x = nx; hero.y = ny;
-                explode(nx, ny, hero.color, 15);
             }
         } else {
             float heal = hero.maxHp * (hero.spec == 1 ? 0.6f : 0.4f);
@@ -678,8 +736,9 @@ public void pause() {
             }
             explode(hero.x, hero.y, Color.CYAN, 25);
         } else {
-            hero.x = clamp(hero.tx, 40, WORLD_W-40);
-            hero.y = clamp(hero.ty, 40, WORLD_H-40);
+            float nx = clamp(hero.tx, 40, WORLD_W-40);
+            float ny = clamp(hero.ty, 40, WORLD_H-40);
+            if (isWalkable(nx, ny)) { hero.x = nx; hero.y = ny; }
             explode(hero.x, hero.y, hero.color, 15);
         }
     }
@@ -698,8 +757,8 @@ public void pause() {
             }
         } else if (idx == 1) {
             Pool pl = new Pool();
-            pl.x = hero.x + (hero.tx-hero.x)*0.5f;
-            pl.y = hero.y + (hero.ty-hero.y)*0.5f;
+            pl.x = hero.x + (float)Math.cos(hero.facing)*80;
+            pl.y = hero.y + (float)Math.sin(hero.facing)*80;
             pl.r = 60; pl.maxR = 60;
             pl.dmg = 0;
             pl.life = 5f; pl.hitCd = 1f;
@@ -786,6 +845,8 @@ public void pause() {
         gold = 200;
         bag.clear();
         companions.clear();
+        joyDx = 0; joyDy = 0; joyActive = false;
+        layoutW = -1; // force city rebuild
         scene = SCENE_CITY;
     }
 
@@ -798,12 +859,33 @@ public void pause() {
         if (!rooms.isEmpty()) {
             Room r = rooms.get(0);
             hero.x = r.cx; hero.y = r.cy;
-            hero.tx = hero.x; hero.ty = hero.y;
         }
+        hero.tx = hero.x; hero.ty = hero.y;
+        hero.facing = (float)Math.PI/2;
         hero.hp = hero.maxHp;
         spawnTimer = 0.5f;
+        joyDx = 0; joyDy = 0; joyActive = false;
         scene = SCENE_DUNGEON;
         sound.play("portal");
+    }
+
+    void returnToCity() {
+        hero.x = W/2f;
+        hero.y = H*0.5f;
+        hero.tx = hero.x; hero.ty = hero.y;
+        hero.facing = (float)Math.PI/2;
+        scene = SCENE_CITY;
+        lastInteraction = -1;
+        joyDx = 0; joyDy = 0; joyActive = false;
+        saveGame();
+    }
+
+    void reviveAtCity() {
+        if (hero != null) {
+            hero.hp = hero.maxHp;
+            gold = (int)(gold * 0.9f);
+        }
+        returnToCity();
     }
 
     void generateDungeon() {
@@ -812,40 +894,106 @@ public void pause() {
         for (int attempt=0; attempt<80 && rooms.size()<roomCount; attempt++) {
             Room r = new Room();
             int gx = rng.nextInt(gridSize), gy = rng.nextInt(gridSize);
-            float size = 400 + rng.nextInt(200);
-            r.x = gx * 750 + 100;
-            r.y = gy * 750 + 100;
+            float size = 420 + rng.nextInt(160);
+            r.x = gx * 700 + 100;
+            r.y = gy * 700 + 100;
             r.w = size; r.h = size;
             r.cx = r.x + size/2; r.cy = r.y + size/2;
             boolean overlap = false;
             for (Room o : rooms) {
-                if (Math.abs(o.cx-r.cx) < o.w/2+r.w/2+100 && Math.abs(o.cy-r.cy) < o.h/2+r.h/2+100) { overlap = true; break; }
+                if (Math.abs(o.cx-r.cx) < o.w/2+r.w/2+120 && Math.abs(o.cy-r.cy) < o.h/2+r.h/2+120) { overlap = true; break; }
             }
             if (!overlap) rooms.add(r);
         }
-        for (int i=0;i<rooms.size();i++) {
-            for (int j=i+1;j<rooms.size();j++) {
-                Room a = rooms.get(i), b = rooms.get(j);
-                float dd = (float)Math.sqrt((a.cx-b.cx)*(a.cx-b.cx) + (a.cy-b.cy)*(a.cy-b.cy));
-                if (dd < 900) {
-                    Corridor h = new Corridor();
-                    h.x = Math.min(a.cx, b.cx);
-                    h.y = a.cy - 40;
-                    h.w = Math.abs(b.cx - a.cx);
-                    h.h = 80;
-                    corridors.add(h);
-                    Corridor v = new Corridor();
-                    v.x = b.cx - 40;
-                    v.y = Math.min(a.cy, b.cy);
-                    v.w = 80;
-                    v.h = Math.abs(b.cy - a.cy);
-                    corridors.add(v);
-                }
+        // Connect each room to nearest neighbor
+        for (int i = 0; i < rooms.size(); i++) {
+            Room a = rooms.get(i);
+            int bestJ = -1; float bestD = Float.MAX_VALUE;
+            for (int j = 0; j < rooms.size(); j++) {
+                if (i == j) continue;
+                Room b = rooms.get(j);
+                float d = (a.cx-b.cx)*(a.cx-b.cx) + (a.cy-b.cy)*(a.cy-b.cy);
+                if (d < bestD) { bestD = d; bestJ = j; }
             }
+            if (bestJ != -1) connectRooms(a, rooms.get(bestJ));
         }
     }
 
-    // ===== DRAW =====
+    void connectRooms(Room a, Room b) {
+        Corridor h = new Corridor();
+        h.x = Math.min(a.cx, b.cx);
+        h.y = a.cy - 40;
+        h.w = Math.abs(b.cx - a.cx);
+        h.h = 80;
+        if (h.w > 1) corridors.add(h);
+        Corridor v = new Corridor();
+        v.x = b.cx - 40;
+        v.y = Math.min(a.cy, b.cy);
+        v.w = 80;
+        v.h = Math.abs(b.cy - a.cy);
+        if (v.h > 1) corridors.add(v);
+    }
+
+    // ===== CITY =====
+    void layoutCity() {
+        if (W == layoutW && H == layoutH) return;
+        layoutW = W; layoutH = H;
+        cityInteractables.clear();
+        addCity(0, W*0.22f, 360, 95, 0);           // smith
+        addCity(1, W*0.78f, 360, 95, 0);           // jeweler
+        addCity(2, W*0.22f, H*0.55f, 95, 0);       // tavern
+        for (int i = 0; i < 5; i++) {
+            addCity(3, W*0.14f + i*(W*0.18f), H*0.80f, 62, i); // portals
+        }
+    }
+
+    void addCity(int type, float x, float y, float r, int index) {
+        Interactable it = new Interactable();
+        it.type = type; it.x = x; it.y = y; it.radius = r; it.index = index;
+        cityInteractables.add(it);
+    }
+
+    void updateCity(float dt) {
+        if (hero == null) return;
+        layoutCity();
+        hero.hp = Math.min(hero.maxHp, hero.hp + hero.regen*dt);
+
+        float mag = (float)Math.sqrt(joyDx*joyDx + joyDy*joyDy);
+        float spd = hero.speed * 1.3f;
+        if (mag > 0.1f) {
+            float nx = hero.x + joyDx * spd * dt;
+            float ny = hero.y + joyDy * spd * dt;
+            nx = clamp(nx, 70, W-70);
+            ny = clamp(ny, 220, H-180);
+            hero.x = nx; hero.y = ny;
+            hero.facing = (float)Math.atan2(joyDy, joyDx);
+        }
+        hero.tx = hero.x; hero.ty = hero.y;
+
+        int nowNear = -1;
+        for (int i = 0; i < cityInteractables.size(); i++) {
+            Interactable it = cityInteractables.get(i);
+            float dx = it.x - hero.x, dy = it.y - hero.y;
+            if (dx*dx + dy*dy < it.radius * it.radius) { nowNear = i; break; }
+        }
+        if (nowNear == -1) {
+            lastInteraction = -1;
+        } else if (nowNear != lastInteraction) {
+            lastInteraction = nowNear;
+            triggerInteraction(cityInteractables.get(nowNear));
+        }
+    }
+
+    void triggerInteraction(Interactable it) {
+        if (it.type == 0) { scene = SCENE_SMITH; sound.play("click"); }
+        else if (it.type == 1) { scene = SCENE_JEWELER; sound.play("click"); }
+        else if (it.type == 2) { scene = SCENE_TAVERN; sound.play("click"); }
+        else if (it.type == 3) {
+            if (hero != null) startDungeon(it.index);
+        }
+    }
+
+    // ===== RENDER =====
     void render(Canvas c) {
         c.save();
         if (shake > 0) c.translate((rng.nextFloat()-0.5f)*shake*30, (rng.nextFloat()-0.5f)*shake*30);
@@ -921,79 +1069,221 @@ public void pause() {
         }
     }
 
+    // ===== CITY DRAW =====
     void drawCity(Canvas c) {
+        layoutCity();
+
+        // Ground
         Paint bg = new Paint();
-        bg.setShader(new LinearGradient(0,0,0,H, Color.rgb(40,30,60), Color.rgb(12,8,22), Shader.TileMode.CLAMP));
-        c.drawRect(0,0,W,H,bg);
-        for (int i=0;i<40;i++) {
-            float x = (i*137.5f) % W;
-            float y = (i*73.3f) % (H*0.25f);
+        bg.setShader(new LinearGradient(0, 0, 0, H,
+                Color.rgb(50, 38, 70), Color.rgb(18, 12, 30), Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, W, H, bg);
+
+        // Cobblestone dots
+        p.setColor(Color.argb(40, 200, 180, 220));
+        for (int i = 0; i < 250; i++) {
+            float gx = (i * 73.13f) % W;
+            float gy = 220 + ((i * 47.7f) % Math.max(1, H - 340));
+            c.drawCircle(gx, gy, 2, p);
+        }
+
+        // Stars in top
+        for (int i = 0; i < 30; i++) {
+            float sx = (i * 137.5f) % W;
+            float sy = (i * 73.3f) % 200;
             p.setColor(Color.WHITE);
-            p.setAlpha((int)(100+100*(float)Math.sin(time+i)));
-            c.drawCircle(x, y, 2, p);
+            p.setAlpha((int)(80 + 100 * (float)Math.sin(time*2 + i)));
+            c.drawCircle(sx, sy, 1.5f, p);
         }
-        tp.setTextSize(H*0.05f); tp.setColor(Color.rgb(255,210,110)); tp.setFakeBoldText(true);
-        tp.setShadowLayer(8,0,0,Color.rgb(255,100,0));
-        c.drawText("THE CITY", W/2f, H*0.08f, tp);
-        tp.clearShadowLayer();
-        tp.setTextSize(H*0.023f); tp.setColor(Color.rgb(255,220,100)); tp.setFakeBoldText(false);
-        c.drawText("Gold: "+gold+"   Kills: "+kills+"   Lv "+hero.level, W/2f, H*0.12f, tp);
-        float sy = H*0.20f, step = H*0.095f;
-        for (int i=0;i<portals.size();i++) {
-            Portal po = portals.get(i);
-            float cy = sy + i*step;
-            drawPortal(c, W/2f-W*0.18f, cy, po);
-            tp.setTextAlign(Paint.Align.LEFT); tp.setTextSize(H*0.028f); tp.setColor(Color.WHITE); tp.setFakeBoldText(true);
-            c.drawText(po.name+" (Tier "+po.tier+")", W/2f-W*0.05f, cy+H*0.01f, tp);
-            tp.setTextAlign(Paint.Align.CENTER);
+        p.setAlpha(255);
+
+        // Interactables (buildings + portals)
+        for (Interactable it : cityInteractables) {
+            if (it.type == 0) drawSmithBuilding(c, it.x, it.y);
+            else if (it.type == 1) drawJewelerBuilding(c, it.x, it.y);
+            else if (it.type == 2) drawTavernBuilding(c, it.x, it.y);
+            else drawPortal(c, it.x, it.y, portals.get(it.index));
         }
-        drawButton(c, W*0.20f, H-180, W*0.34f, 100, "Inventory", Color.rgb(120,90,180));
-        drawButton(c, W*0.50f, H-180, W*0.34f, 100, "Talents", Color.rgb(150,100,200));
-        drawButton(c, W*0.80f, H-180, W*0.34f, 100, "Smith", Color.rgb(200,130,50));
-        drawButton(c, W*0.30f, H-60, W*0.34f, 90, "Jeweler", Color.rgb(70,130,220));
-        drawButton(c, W*0.70f, H-60, W*0.34f, 90, "Tavern", Color.rgb(200,150,90));
+
+        // Hero
+        if (hero != null) {
+            p.setColor(hero.color); p.setAlpha(50);
+            p.setMaskFilter(new BlurMaskFilter(30, BlurMaskFilter.Blur.NORMAL));
+            c.drawCircle(hero.x, hero.y, 45, p);
+            p.setMaskFilter(null); p.setAlpha(255);
+            boolean moving = Math.abs(joyDx) + Math.abs(joyDy) > 0.1f;
+            drawHeroModel(c, hero.x, hero.y, hero.facing, moving, time*10, hero);
+        }
+
+        // HUD
+        p.setColor(Color.argb(190, 0, 0, 0));
+        c.drawRect(0, 0, W, 200, p);
+        p.setColor(Color.argb(200, 255, 200, 100));
+        c.drawRect(0, 196, W, 200, p);
+
+        tp.setTextSize(38); tp.setColor(Color.rgb(255, 210, 110)); tp.setFakeBoldText(true);
+        c.drawText("THE CITY", W/2, 54, tp);
+
+        tp.setTextSize(26); tp.setColor(Color.rgb(255, 220, 100)); tp.setFakeBoldText(false);
+        c.drawText("Gold " + gold + "  ·  Lv " + hero.level + "  ·  Kills " + kills, W/2, 96, tp);
+
+        drawCircleButton(c, W*0.14f, 152, 40, "INV", Color.rgb(120, 90, 180));
+        drawCircleButton(c, W*0.86f, 152, 40, "TAL", Color.rgb(150, 100, 200));
+
+        // Joystick overlay
+        drawJoystick(c);
+    }
+
+    void drawSmithBuilding(Canvas c, float x, float y) {
+        p.setColor(Color.rgb(255, 120, 40)); p.setAlpha(70);
+        p.setMaskFilter(new BlurMaskFilter(40, BlurMaskFilter.Blur.NORMAL));
+        c.drawCircle(x, y-10, 80, p);
+        p.setMaskFilter(null); p.setAlpha(255);
+
+        p.setColor(Color.rgb(55, 38, 28));
+        c.drawRoundRect(new RectF(x-75, y+10, x+75, y+55), 12, 12, p);
+        p.setColor(Color.rgb(75, 55, 40));
+        c.drawRoundRect(new RectF(x-75, y+10, x+75, y+20), 8, 8, p);
+
+        // Anvil
+        p.setColor(Color.rgb(85, 85, 95));
+        Path anvil = new Path();
+        anvil.moveTo(x-42, y-32);
+        anvil.lineTo(x+42, y-32);
+        anvil.lineTo(x+52, y-10);
+        anvil.lineTo(x+22, y-10);
+        anvil.lineTo(x+22, y+10);
+        anvil.lineTo(x+42, y+10);
+        anvil.lineTo(x+42, y+22);
+        anvil.lineTo(x-42, y+22);
+        anvil.lineTo(x-42, y+10);
+        anvil.lineTo(x-22, y+10);
+        anvil.lineTo(x-22, y-10);
+        anvil.lineTo(x-52, y-10);
+        anvil.close();
+        c.drawPath(anvil, p);
+        p.setColor(Color.rgb(140, 140, 150));
+        c.drawRect(x-42, y-32, x+42, y-27, p);
+
+        // Fire
+        float flick = (float)Math.sin(time*10) * 3;
+        p.setColor(Color.rgb(255, 180, 60));
+        c.drawCircle(x, y-50, 14+flick, p);
+        p.setColor(Color.rgb(255, 240, 180));
+        c.drawCircle(x, y-50, 7+flick*0.5f, p);
+
+        tp.setTextSize(26); tp.setColor(Color.rgb(255, 200, 120)); tp.setFakeBoldText(true);
+        c.drawText("SMITH", x, y+82, tp);
+    }
+
+    void drawJewelerBuilding(Canvas c, float x, float y) {
+        p.setColor(Color.rgb(80, 150, 255)); p.setAlpha(70);
+        p.setMaskFilter(new BlurMaskFilter(40, BlurMaskFilter.Blur.NORMAL));
+        c.drawCircle(x, y-10, 80, p);
+        p.setMaskFilter(null); p.setAlpha(255);
+
+        Path crystal = new Path();
+        crystal.moveTo(x, y-60);
+        crystal.lineTo(x+32, y-20);
+        crystal.lineTo(x+22, y+32);
+        crystal.lineTo(x-22, y+32);
+        crystal.lineTo(x-32, y-20);
+        crystal.close();
+        p.setColor(Color.rgb(120, 180, 255));
+        c.drawPath(crystal, p);
+
+        Path facet = new Path();
+        facet.moveTo(x, y-60);
+        facet.lineTo(x-32, y-20);
+        facet.lineTo(x, y-5);
+        facet.close();
+        p.setColor(Color.rgb(200, 230, 255));
+        c.drawPath(facet, p);
+
+        p.setColor(Color.rgb(255, 220, 100));
+        c.drawCircle(x, y+8, 7, p);
+
+        tp.setTextSize(26); tp.setColor(Color.rgb(150, 200, 255)); tp.setFakeBoldText(true);
+        c.drawText("JEWELER", x, y+82, tp);
+    }
+
+    void drawTavernBuilding(Canvas c, float x, float y) {
+        p.setColor(Color.rgb(200, 150, 80)); p.setAlpha(70);
+        p.setMaskFilter(new BlurMaskFilter(40, BlurMaskFilter.Blur.NORMAL));
+        c.drawCircle(x, y-10, 80, p);
+        p.setMaskFilter(null); p.setAlpha(255);
+
+        // Mug
+        p.setColor(Color.rgb(200, 150, 70));
+        c.drawRoundRect(new RectF(x-38, y-38, x+22, y+38), 8, 8, p);
+        p.setColor(Color.rgb(160, 110, 50));
+        c.drawRoundRect(new RectF(x-38, y-38, x+22, y-28), 8, 8, p);
+
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(8);
+        p.setColor(Color.rgb(200, 150, 70));
+        c.drawArc(new RectF(x+12, y-14, x+52, y+26), -90, 180, false, p);
+        p.setStyle(Paint.Style.FILL);
+
+        // Foam
+        p.setColor(Color.rgb(255, 255, 240));
+        c.drawCircle(x-18, y-40, 16, p);
+        c.drawCircle(x+2, y-42, 12, p);
+        c.drawCircle(x-36, y-36, 10, p);
+
+        tp.setTextSize(26); tp.setColor(Color.rgb(255, 200, 120)); tp.setFakeBoldText(true);
+        c.drawText("TAVERN", x, y+82, tp);
     }
 
     void drawPortal(Canvas c, float x, float y, Portal po) {
-        p.setColor(po.color); p.setAlpha(80);
-        p.setMaskFilter(new BlurMaskFilter(25, BlurMaskFilter.Blur.NORMAL));
+        p.setColor(po.color); p.setAlpha(70);
+        p.setMaskFilter(new BlurMaskFilter(30, BlurMaskFilter.Blur.NORMAL));
         c.drawCircle(x, y, 55, p);
-        p.setMaskFilter(null);
+        p.setMaskFilter(null); p.setAlpha(255);
+
         p.setShader(new RadialGradient(x, y, 45, po.color, Color.BLACK, Shader.TileMode.CLAMP));
         c.drawCircle(x, y, 45, p);
         p.setShader(null);
+
         p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(4); p.setColor(Color.WHITE);
-        c.drawCircle(x, y, 50, p);
+        c.drawCircle(x, y, 48, p);
         p.setStyle(Paint.Style.FILL);
-        for (int i=0;i<3;i++) {
-            float a = time*2 + i*2.1f;
+
+        for (int i = 0; i < 4; i++) {
+            float a = time * 2 + i * 1.57f;
             p.setColor(Color.WHITE); p.setAlpha(200);
-            c.drawCircle(x+(float)Math.cos(a)*20, y+(float)Math.sin(a)*20, 4, p);
+            c.drawCircle(x + (float)Math.cos(a)*25, y + (float)Math.sin(a)*25, 3, p);
         }
         p.setAlpha(255);
+
+        tp.setTextSize(22); tp.setColor(Color.WHITE); tp.setFakeBoldText(true);
+        c.drawText(po.name, x, y+72, tp);
+        tp.setTextSize(16); tp.setColor(Color.LTGRAY); tp.setFakeBoldText(false);
+        c.drawText("Tier " + po.tier, x, y+94, tp);
     }
 
+    // ===== DUNGEON DRAW =====
     void drawDungeon(Canvas c) {
-        c.drawColor(Color.rgb(15,12,20));
+        c.drawColor(Color.rgb(10, 8, 16));
         c.save();
         c.translate(-camX, -camY);
+
+        // Corridors
         for (Corridor co : corridors) {
-            p.setColor(Color.rgb(35,28,45));
+            p.setColor(Color.rgb(42, 34, 58));
             c.drawRect(co.x, co.y, co.x+co.w, co.y+co.h, p);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(3);
+            p.setColor(Color.rgb(90, 75, 120));
+            c.drawRect(co.x, co.y, co.x+co.w, co.y+co.h, p);
+            p.setStyle(Paint.Style.FILL);
         }
-        for (Room r : rooms) {
-            p.setShader(new RadialGradient(r.cx, r.cy, r.w, Color.rgb(55,45,70), Color.rgb(25,18,35), Shader.TileMode.CLAMP));
-            c.drawRect(r.x, r.y, r.x+r.w, r.y+r.h, p);
-            p.setShader(null);
-            p.setColor(Color.rgb(80,70,100)); p.setAlpha(60);
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1);
-            for (float gx=r.x;gx<=r.x+r.w;gx+=50) c.drawLine(gx, r.y, gx, r.y+r.h, p);
-            for (float gy=r.y;gy<=r.y+r.h;gy+=50) c.drawLine(r.x, gy, r.x+r.w, gy, p);
-            p.setColor(Color.rgb(100,90,130)); p.setAlpha(200);
-            p.setStrokeWidth(4);
-            c.drawRect(r.x, r.y, r.x+r.w, r.y+r.h, p);
-            p.setStyle(Paint.Style.FILL); p.setAlpha(255);
+
+        // Rooms
+        for (int i = 0; i < rooms.size(); i++) {
+            drawRoom(c, rooms.get(i), i);
         }
+
+        // Pools
         for (Pool pl : pools) {
             if (pl.isTrap) {
                 p.setColor(Color.rgb(150,90,30)); p.setAlpha(180);
@@ -1010,10 +1300,13 @@ public void pause() {
             }
             p.setAlpha(255);
         }
+
         for (Drop d : drops) drawDrop(c, d);
         for (Enemy e : enemies) drawEnemy(c, e);
         for (Companion comp : companions) drawCompanion(c, comp);
         drawHero(c);
+
+        // Projectiles
         for (Proj pr : projs) {
             p.setColor(pr.color); p.setAlpha(150);
             p.setMaskFilter(new BlurMaskFilter(10, BlurMaskFilter.Blur.NORMAL));
@@ -1022,12 +1315,16 @@ public void pause() {
             p.setColor(Color.WHITE); p.setAlpha(255);
             c.drawCircle(pr.x, pr.y, 5, p);
         }
+
+        // Particles
         for (Part pa : parts) {
             float a = pa.life/pa.maxLife;
             p.setColor(pa.color); p.setAlpha((int)(255*a));
             c.drawCircle(pa.x, pa.y, 4*a+2, p);
         }
         p.setAlpha(255);
+
+        // Floating numbers
         for (FNum f : fnums) {
             tp.setTextSize(f.big ? 50 : 30);
             tp.setColor(f.color);
@@ -1041,101 +1338,397 @@ public void pause() {
 
         drawHud(c);
         drawAbilityBar(c);
+        drawJoystick(c);
     }
 
-    void drawHero(Canvas c) {
-        if (hero == null) return;
-        p.setColor(hero.color); p.setAlpha(60);
-        p.setMaskFilter(new BlurMaskFilter(30, BlurMaskFilter.Blur.NORMAL));
-        c.drawCircle(hero.x, hero.y, 45, p);
-        p.setMaskFilter(null);
-        p.setAlpha(255);
-        if (hero.evadeTimer > 0) { p.setColor(Color.CYAN); p.setAlpha(80); c.drawCircle(hero.x, hero.y, 55, p); p.setAlpha(255); }
-        if (hero.rallyTimer > 0) { p.setColor(Color.GREEN); p.setAlpha(80); c.drawCircle(hero.x, hero.y, 50, p); p.setAlpha(255); }
-        p.setColor(hero.color);
-        c.drawCircle(hero.x, hero.y, 28, p);
-        p.setColor(Color.WHITE); p.setAlpha(110);
-        c.drawCircle(hero.x-8, hero.y-8, 10, p);
-        p.setAlpha(255);
-        drawEquipment(c, hero);
-        drawBar(c, hero.x-32, hero.y-62, 64, 10, hero.hp/hero.maxHp, Color.GREEN);
+    void drawRoom(Canvas c, Room r, int index) {
+        Paint floor = new Paint(Paint.ANTI_ALIAS_FLAG);
+        floor.setShader(new RadialGradient(r.cx, r.cy, r.w*0.75f,
+                Color.rgb(58, 48, 78), Color.rgb(26, 20, 38), Shader.TileMode.CLAMP));
+        c.drawRect(r.x, r.y, r.x+r.w, r.y+r.h, floor);
+
+        // Grid
+        p.setColor(Color.argb(40, 150, 130, 180));
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1);
+        for (float gx = r.x; gx <= r.x+r.w; gx += 60) c.drawLine(gx, r.y, gx, r.y+r.h, p);
+        for (float gy = r.y; gy <= r.y+r.h; gy += 60) c.drawLine(r.x, gy, r.x+r.w, gy, p);
+        p.setStyle(Paint.Style.FILL);
+
+        // Rocks
+        Random dr = new Random((long)(r.x * 31 + r.y * 17 + index));
+        for (int i = 0; i < 6; i++) {
+            float px = r.x + 50 + dr.nextFloat() * (r.w - 100);
+            float py = r.y + 50 + dr.nextFloat() * (r.h - 100);
+            float rr = 8 + dr.nextFloat() * 12;
+            p.setColor(Color.argb(90, 0, 0, 0));
+            c.drawOval(new RectF(px-rr, py+rr*0.4f, px+rr, py+rr*1.2f), p);
+            p.setColor(Color.rgb(70 + dr.nextInt(30), 60 + dr.nextInt(25), 85 + dr.nextInt(30)));
+            c.drawCircle(px, py, rr, p);
+            p.setColor(Color.argb(90, 255, 255, 255));
+            c.drawCircle(px - rr*0.3f, py - rr*0.3f, rr*0.35f, p);
+        }
+
+        // Walls
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(10);
+        p.setColor(Color.rgb(70, 55, 95));
+        c.drawRect(r.x, r.y, r.x+r.w, r.y+r.h, p);
+        p.setStrokeWidth(3);
+        p.setColor(Color.rgb(140, 115, 180));
+        c.drawRect(r.x+5, r.y+5, r.x+r.w-5, r.y+r.h-5, p);
+        p.setStyle(Paint.Style.FILL);
+
+        // Torches
+        drawTorch(c, r.cx, r.y + 20);
+        drawTorch(c, r.cx, r.y + r.h - 20);
+        drawTorch(c, r.x + 20, r.cy);
+        drawTorch(c, r.x + r.w - 20, r.cy);
     }
 
-    void drawEquipment(Canvas c, Hero h) {
-        float ang = (float)Math.atan2(h.ty-h.y, h.tx-h.x);
-        if (h.equip[SLOT_WEAPON] != null) {
-            Item w = h.equip[SLOT_WEAPON];
-            p.setColor(w.rarityColor()); p.setStrokeWidth(6); p.setStyle(Paint.Style.STROKE);
-            float ex = h.x+(float)Math.cos(ang)*40, ey = h.y+(float)Math.sin(ang)*40;
-            c.drawLine(h.x, h.y, ex, ey, p);
-            p.setStyle(Paint.Style.FILL);
-        }
-        if (h.equip[SLOT_HELM] != null) {
-            p.setColor(h.equip[SLOT_HELM].rarityColor()); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(4);
-            c.drawArc(new RectF(h.x-20, h.y-30, h.x+20, h.y-5), 180, 180, false, p);
-            p.setStyle(Paint.Style.FILL);
-        }
-        if (h.equip[SLOT_CHEST] != null) {
-            p.setColor(h.equip[SLOT_CHEST].rarityColor()); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(3);
-            c.drawCircle(h.x, h.y, 26, p);
-            p.setStyle(Paint.Style.FILL);
-        }
+    void drawTorch(Canvas c, float x, float y) {
+        float flick = (float)Math.sin(time*8 + x*0.01f) * 0.15f + 1f;
+        p.setColor(Color.rgb(255, 180, 80)); p.setAlpha((int)(55 * flick));
+        p.setMaskFilter(new BlurMaskFilter(28, BlurMaskFilter.Blur.NORMAL));
+        c.drawCircle(x, y, 32, p);
+        p.setMaskFilter(null); p.setAlpha(255);
+        p.setColor(Color.rgb(255, 220, 100));
+        c.drawCircle(x, y, 8*flick, p);
+        p.setColor(Color.rgb(255, 255, 220));
+        c.drawCircle(x, y, 4*flick, p);
+    }
+
+    // ===== CHARACTER MODEL =====
+    int darker(int col) {
+        return Color.rgb((Color.red(col)*7)/10, (Color.green(col)*7)/10, (Color.blue(col)*7)/10);
+    }
+
+    void drawHeroModel(Canvas c, float x, float y, float facing, boolean moving, float bob, Hero h) {
+        // Shadow
+        p.setColor(Color.argb(90, 0, 0, 0));
+        c.drawOval(new RectF(x-22, y+18, x+22, y+30), p);
+
+        // Legs
+        float legOff = moving ? (float)Math.sin(bob) * 5 : 0;
+        p.setColor(Color.rgb(40, 30, 55));
+        c.drawRoundRect(new RectF(x-12+legOff, y+8, x-4+legOff, y+22), 3, 3, p);
+        c.drawRoundRect(new RectF(x+4-legOff, y+8, x+12-legOff, y+22), 3, 3, p);
+
+        // Boots
         if (h.equip[SLOT_BOOTS] != null) {
             p.setColor(h.equip[SLOT_BOOTS].rarityColor());
-            c.drawRect(h.x-18, h.y+20, h.x-8, h.y+30, p);
-            c.drawRect(h.x+8, h.y+20, h.x+18, h.y+30, p);
+            c.drawRoundRect(new RectF(x-14+legOff, y+16, x-4+legOff, y+25), 3, 3, p);
+            c.drawRoundRect(new RectF(x+4-legOff, y+16, x+14-legOff, y+25), 3, 3, p);
         }
+
+        // Torso
+        p.setColor(h.color);
+        c.drawRoundRect(new RectF(x-16, y-10, x+16, y+14), 8, 8, p);
+
+        // Chest overlay
+        if (h.equip[SLOT_CHEST] != null) {
+            p.setColor(h.equip[SLOT_CHEST].rarityColor());
+            p.setAlpha(160);
+            c.drawRoundRect(new RectF(x-13, y-8, x+13, y+10), 6, 6, p);
+            p.setAlpha(255);
+        }
+
+        // Shoulders
+        p.setColor(darker(h.color));
+        c.drawCircle(x-18, y-2, 8, p);
+        c.drawCircle(x+18, y-2, 8, p);
+
+        // Head
+        p.setColor(Color.rgb(230, 200, 170));
+        c.drawCircle(x, y-16, 11, p);
+
+        // Helm
+        if (h.equip[SLOT_HELM] != null) {
+            p.setColor(h.equip[SLOT_HELM].rarityColor());
+            c.drawArc(new RectF(x-13, y-28, x+13, y-6), 180, 180, true, p);
+        }
+
+        // Eyes (offset by facing)
+        float ex = (float)Math.cos(facing) * 4;
+        float ey = (float)Math.sin(facing) * 3;
+        p.setColor(Color.BLACK);
+        c.drawCircle(x-4+ex, y-16+ey, 2, p);
+        c.drawCircle(x+4+ex, y-16+ey, 2, p);
+
+        // Weapon
+        int wcol = h.equip[SLOT_WEAPON] != null ? h.equip[SLOT_WEAPON].rarityColor() : Color.rgb(180, 180, 200);
+        p.setColor(wcol);
+        p.setStrokeWidth(5);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        float wx = x + 14 + (float)Math.cos(facing) * 24;
+        float wy = y + (float)Math.sin(facing) * 24;
+        c.drawLine(x+14, y, wx, wy, p);
+        p.setStrokeCap(Paint.Cap.BUTT);
+
+        // Ring
         if (h.equip[SLOT_RING] != null) {
             p.setColor(h.equip[SLOT_RING].rarityColor());
-            c.drawCircle(h.x+25, h.y-5, 5, p);
+            c.drawCircle(x+20, y+4, 3, p);
         }
+        // Amulet
         if (h.equip[SLOT_AMULET] != null) {
             p.setColor(h.equip[SLOT_AMULET].rarityColor());
-            c.drawCircle(h.x, h.y+8, 4, p);
+            c.drawCircle(x, y+4, 3, p);
         }
     }
 
+    // ===== ENEMY MODELS =====
     void drawEnemy(Canvas c, Enemy e) {
         if (e.isBoss) {
             p.setColor(e.color); p.setAlpha(80);
-            p.setMaskFilter(new BlurMaskFilter(35, BlurMaskFilter.Blur.NORMAL));
-            c.drawCircle(e.x, e.y, e.r+30, p);
+            p.setMaskFilter(new BlurMaskFilter(38, BlurMaskFilter.Blur.NORMAL));
+            c.drawCircle(e.x, e.y, e.r+28, p);
             p.setMaskFilter(null); p.setAlpha(255);
         }
-        p.setColor(e.flash > 0 ? Color.WHITE : e.color);
-        c.drawCircle(e.x, e.y, e.r, p);
-        p.setColor(Color.WHITE); p.setAlpha(90);
-        c.drawCircle(e.x-e.r*0.3f, e.y-e.r*0.3f, e.r*0.28f, p);
-        p.setAlpha(255);
-        p.setColor(Color.BLACK);
-        c.drawCircle(e.x-8, e.y-4, 3, p);
-        c.drawCircle(e.x+8, e.y-4, 3, p);
-        drawBar(c, e.x-e.r, e.y-e.r-18, e.r*2, 8, e.hp/e.maxHp, e.isBoss ? Color.MAGENTA : Color.RED);
+        if (e.slowTimer > 0) {
+            p.setColor(Color.CYAN); p.setAlpha(90);
+            c.drawCircle(e.x, e.y, e.r+6, p);
+            p.setAlpha(255);
+        }
+        drawEnemyModel(c, e);
+        if (e.flash > 0) {
+            p.setColor(Color.WHITE); p.setAlpha(180);
+            c.drawCircle(e.x, e.y, e.r, p);
+            p.setAlpha(255);
+        }
+        drawBar(c, e.x-e.r, e.y-e.r-24, e.r*2, 8, e.hp/e.maxHp, e.isBoss ? Color.MAGENTA : Color.RED);
         if (e.isBoss) {
-            tp.setTextSize(24); tp.setColor(Color.RED); tp.setFakeBoldText(true);
-            c.drawText("BOSS", e.x, e.y-e.r-28, tp);
+            tp.setTextSize(22); tp.setColor(Color.RED); tp.setFakeBoldText(true);
+            c.drawText("BOSS", e.x, e.y-e.r-32, tp);
+            // Crown
+            p.setColor(Color.rgb(255, 200, 50));
+            Path crown = new Path();
+            float cy = e.y - e.r - 16;
+            crown.moveTo(e.x-30, cy);
+            crown.lineTo(e.x-30, cy-22);
+            crown.lineTo(e.x-15, cy-8);
+            crown.lineTo(e.x, cy-28);
+            crown.lineTo(e.x+15, cy-8);
+            crown.lineTo(e.x+30, cy-22);
+            crown.lineTo(e.x+30, cy);
+            crown.close();
+            c.drawPath(crown, p);
         }
     }
 
+    void drawEnemyModel(Canvas c, Enemy e) {
+        float x = e.x, y = e.y, r = e.r;
+        p.setColor(Color.argb(80, 0, 0, 0));
+        c.drawOval(new RectF(x-r*0.8f, y+r*0.5f, x+r*0.8f, y+r*0.95f), p);
+        switch (e.type) {
+            case 0: drawSlime(c, x, y, r, e); break;
+            case 1: drawGoblin(c, x, y, r, e); break;
+            case 2: drawSkeleton(c, x, y, r, e); break;
+            case 3: drawOrc(c, x, y, r, e); break;
+            case 4: drawWraith(c, x, y, r, e); break;
+            case 5: drawDemon(c, x, y, r, e); break;
+            case 6: drawCultist(c, x, y, r, e); break;
+            case 7: drawGolem(c, x, y, r, e); break;
+        }
+    }
+
+    void drawSlime(Canvas c, float x, float y, float r, Enemy e) {
+        float wob = (float)Math.sin(time*3 + x*0.02f) * 3;
+        p.setColor(e.color);
+        c.drawCircle(x, y, r*0.9f + wob*0.3f, p);
+        c.drawCircle(x-r*0.4f, y+r*0.2f, r*0.62f, p);
+        c.drawCircle(x+r*0.4f, y+r*0.2f, r*0.62f, p);
+        p.setColor(Color.argb(130, 255, 255, 255));
+        c.drawCircle(x-r*0.3f, y-r*0.3f, r*0.35f, p);
+        p.setColor(Color.BLACK);
+        c.drawCircle(x-r*0.25f, y-r*0.05f, r*0.12f, p);
+        c.drawCircle(x+r*0.25f, y-r*0.05f, r*0.12f, p);
+    }
+
+    void drawGoblin(Canvas c, float x, float y, float r, Enemy e) {
+        // ears
+        p.setColor(darker(e.color));
+        Path earL = new Path();
+        earL.moveTo(x-r*0.4f, y-r*0.5f);
+        earL.lineTo(x-r*0.95f, y-r*0.9f);
+        earL.lineTo(x-r*0.25f, y-r*0.85f);
+        earL.close();
+        c.drawPath(earL, p);
+        Path earR = new Path();
+        earR.moveTo(x+r*0.4f, y-r*0.5f);
+        earR.lineTo(x+r*0.95f, y-r*0.9f);
+        earR.lineTo(x+r*0.25f, y-r*0.85f);
+        earR.close();
+        c.drawPath(earR, p);
+        // body
+        p.setColor(e.color);
+        c.drawRoundRect(new RectF(x-r*0.6f, y-r*0.3f, x+r*0.6f, y+r*0.85f), 6, 6, p);
+        c.drawCircle(x, y-r*0.5f, r*0.55f, p);
+        // eyes
+        p.setColor(Color.YELLOW);
+        c.drawCircle(x-r*0.2f, y-r*0.5f, r*0.13f, p);
+        c.drawCircle(x+r*0.2f, y-r*0.5f, r*0.13f, p);
+        p.setColor(Color.BLACK);
+        c.drawCircle(x-r*0.2f, y-r*0.5f, r*0.06f, p);
+        c.drawCircle(x+r*0.2f, y-r*0.5f, r*0.06f, p);
+    }
+
+    void drawSkeleton(Canvas c, float x, float y, float r, Enemy e) {
+        p.setColor(Color.rgb(230, 230, 220));
+        c.drawCircle(x, y-r*0.3f, r*0.55f, p);
+        p.setColor(Color.BLACK);
+        c.drawCircle(x-r*0.2f, y-r*0.35f, r*0.15f, p);
+        c.drawCircle(x+r*0.2f, y-r*0.35f, r*0.15f, p);
+        p.setColor(Color.rgb(230, 230, 220));
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(5);
+        c.drawLine(x, y-r*0.05f, x, y+r*0.6f, p);
+        c.drawLine(x-r*0.4f, y+r*0.15f, x+r*0.4f, y+r*0.15f, p);
+        c.drawLine(x-r*0.4f, y+r*0.3f, x+r*0.4f, y+r*0.3f, p);
+        c.drawLine(x-r*0.4f, y+r*0.45f, x+r*0.4f, y+r*0.45f, p);
+        c.drawLine(x-r*0.3f, y+r*0.15f, x-r*0.5f, y+r*0.55f, p);
+        c.drawLine(x+r*0.3f, y+r*0.15f, x+r*0.5f, y+r*0.55f, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    void drawOrc(Canvas c, float x, float y, float r, Enemy e) {
+        p.setColor(e.color);
+        c.drawRoundRect(new RectF(x-r*0.8f, y-r*0.4f, x+r*0.8f, y+r*0.9f), 12, 12, p);
+        c.drawCircle(x, y-r*0.5f, r*0.6f, p);
+        // tusks
+        p.setColor(Color.WHITE);
+        Path tuskL = new Path();
+        tuskL.moveTo(x-r*0.28f, y-r*0.25f);
+        tuskL.lineTo(x-r*0.38f, y+0.02f);
+        tuskL.lineTo(x-r*0.1f, y-r*0.18f);
+        tuskL.close();
+        c.drawPath(tuskL, p);
+        Path tuskR = new Path();
+        tuskR.moveTo(x+r*0.28f, y-r*0.25f);
+        tuskR.lineTo(x+r*0.38f, y+0.02f);
+        tuskR.lineTo(x+r*0.1f, y-r*0.18f);
+        tuskR.close();
+        c.drawPath(tuskR, p);
+        // eyes
+        p.setColor(Color.RED);
+        c.drawCircle(x-r*0.25f, y-r*0.55f, r*0.12f, p);
+        c.drawCircle(x+r*0.25f, y-r*0.55f, r*0.12f, p);
+    }
+
+    void drawWraith(Canvas c, float x, float y, float r, Enemy e) {
+        float f = (float)Math.sin(time*3 + x*0.01f) * 5;
+        p.setColor(e.color); p.setAlpha(170);
+        Path body = new Path();
+        body.moveTo(x-r*0.7f, y-r*0.2f);
+        body.quadTo(x-r*0.7f, y-r*0.9f, x, y-r*0.9f+f);
+        body.quadTo(x+r*0.7f, y-r*0.9f+f, x+r*0.7f, y-r*0.2f);
+        body.lineTo(x+r*0.7f, y+r*0.4f);
+        for (int i = 0; i < 4; i++) {
+            float wx = x+r*0.7f - (i+1)*r*0.35f;
+            body.quadTo(wx+r*0.17f, y+r*0.75f+f, wx, y+r*0.4f);
+        }
+        body.close();
+        c.drawPath(body, p);
+        p.setAlpha(255);
+        p.setColor(Color.rgb(255, 255, 200));
+        c.drawCircle(x-r*0.2f, y-r*0.4f, r*0.13f, p);
+        c.drawCircle(x+r*0.2f, y-r*0.4f, r*0.13f, p);
+    }
+
+    void drawDemon(Canvas c, float x, float y, float r, Enemy e) {
+        // horns
+        p.setColor(Color.rgb(60, 20, 20));
+        Path hornL = new Path();
+        hornL.moveTo(x-r*0.4f, y-r*0.85f);
+        hornL.lineTo(x-r*0.62f, y-r*1.35f);
+        hornL.lineTo(x-r*0.2f, y-r*0.95f);
+        hornL.close();
+        c.drawPath(hornL, p);
+        Path hornR = new Path();
+        hornR.moveTo(x+r*0.4f, y-r*0.85f);
+        hornR.lineTo(x+r*0.62f, y-r*1.35f);
+        hornR.lineTo(x+r*0.2f, y-r*0.95f);
+        hornR.close();
+        c.drawPath(hornR, p);
+        // body
+        p.setColor(e.color);
+        c.drawRoundRect(new RectF(x-r*0.7f, y-r*0.3f, x+r*0.7f, y+r*0.85f), 8, 8, p);
+        c.drawCircle(x, y-r*0.45f, r*0.55f, p);
+        // eyes
+        p.setColor(Color.YELLOW);
+        c.drawCircle(x-r*0.2f, y-r*0.45f, r*0.11f, p);
+        c.drawCircle(x+r*0.2f, y-r*0.45f, r*0.11f, p);
+    }
+
+    void drawCultist(Canvas c, float x, float y, float r, Enemy e) {
+        p.setColor(e.color);
+        Path robe = new Path();
+        robe.moveTo(x, y-r*0.9f);
+        robe.lineTo(x-r*0.85f, y+r*0.85f);
+        robe.lineTo(x+r*0.85f, y+r*0.85f);
+        robe.close();
+        c.drawPath(robe, p);
+        p.setColor(darker(e.color));
+        c.drawCircle(x, y-r*0.5f, r*0.5f, p);
+        p.setColor(Color.rgb(255, 200, 50));
+        c.drawCircle(x-r*0.15f, y-r*0.5f, r*0.09f, p);
+        c.drawCircle(x+r*0.15f, y-r*0.5f, r*0.09f, p);
+        // staff
+        p.setColor(Color.rgb(120, 80, 40));
+        p.setStrokeWidth(4);
+        p.setStyle(Paint.Style.STROKE);
+        c.drawLine(x+r*0.65f, y-r*0.85f, x+r*0.75f, y+r*0.85f, p);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(Color.rgb(255, 150, 50));
+        c.drawCircle(x+r*0.7f, y-r*0.95f, r*0.16f, p);
+    }
+
+    void drawGolem(Canvas c, float x, float y, float r, Enemy e) {
+        p.setColor(e.color);
+        c.drawRoundRect(new RectF(x-r*0.9f, y-r*0.55f, x+r*0.9f, y+r*0.85f), 8, 8, p);
+        c.drawRoundRect(new RectF(x-r*0.6f, y-r*1.1f, x+r*0.6f, y-r*0.35f), 8, 8, p);
+        p.setColor(Color.rgb(60, 60, 60));
+        p.setStrokeWidth(2);
+        p.setStyle(Paint.Style.STROKE);
+        c.drawLine(x-r*0.35f, y-r*0.5f, x-r*0.1f, y-r*0.15f, p);
+        c.drawLine(x+r*0.15f, y-r*0.4f, x+r*0.4f, y-r*0.05f, p);
+        c.drawLine(x-r*0.5f, y+0.1f, x-r*0.3f, y+0.4f, p);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(Color.rgb(255, 100, 0));
+        c.drawCircle(x-r*0.25f, y-r*0.72f, r*0.11f, p);
+        c.drawCircle(x+r*0.25f, y-r*0.72f, r*0.11f, p);
+    }
+
     void drawCompanion(Canvas c, Companion comp) {
+        p.setColor(Color.argb(80, 0, 0, 0));
+        c.drawOval(new RectF(comp.x-16, comp.y+12, comp.x+16, comp.y+22), p);
         p.setColor(comp.color);
         c.drawCircle(comp.x, comp.y, 18, p);
-        p.setColor(Color.WHITE); p.setAlpha(100);
+        p.setColor(Color.WHITE); p.setAlpha(110);
         c.drawCircle(comp.x-5, comp.y-5, 6, p);
         p.setAlpha(255);
         drawBar(c, comp.x-20, comp.y-32, 40, 6, comp.hp/comp.maxHp, Color.CYAN);
     }
 
     void drawDrop(Canvas c, Drop d) {
+        float pulse = (float)Math.sin(time*4 + d.x*0.01f) * 0.3f + 1f;
+        p.setColor(d.item.rarityColor()); p.setAlpha(60);
+        c.drawOval(new RectF(d.x-30*pulse, d.y+10, d.x+30*pulse, d.y+30), p);
+        p.setAlpha(255);
+
         Paint beam = new Paint();
-        beam.setShader(new LinearGradient(d.x, d.y-200, d.x, d.y,
-                Color.argb(0,255,255,255),
-                Color.argb(120, Color.red(d.item.rarityColor()), Color.green(d.item.rarityColor()), Color.blue(d.item.rarityColor())),
+        beam.setShader(new LinearGradient(d.x, d.y-160, d.x, d.y+20,
+                Color.argb(0, 255, 255, 255),
+                Color.argb(100, Color.red(d.item.rarityColor()),
+                        Color.green(d.item.rarityColor()), Color.blue(d.item.rarityColor())),
                 Shader.TileMode.CLAMP));
-        c.drawRect(d.x-12, d.y-200, d.x+12, d.y, beam);
-        drawItemIcon(c, d.x, d.y-20, 24, d.item);
-        tp.setTextSize(20); tp.setColor(d.item.rarityColor()); tp.setFakeBoldText(true);
-        c.drawText(d.item.name, d.x, d.y+30, tp);
+        c.drawRect(d.x-10, d.y-160, d.x+10, d.y+20, beam);
+
+        float bob = (float)Math.sin(time*3 + d.x*0.02f) * 4;
+        drawItemIcon(c, d.x, d.y - 15 + bob, 22, d.item);
+
+        tp.setTextSize(18); tp.setColor(d.item.rarityColor()); tp.setFakeBoldText(true);
+        c.drawText(d.item.name, d.x, d.y + 42, tp);
     }
 
     void drawItemIcon(Canvas c, float cx, float cy, float r, Item it) {
@@ -1182,105 +1775,230 @@ public void pause() {
     }
 
     void drawHud(Canvas c) {
-        p.setColor(Color.argb(180,0,0,0));
-        c.drawRect(0,0,W,130,p);
-        tp.setTextSize(30); tp.setColor(Color.WHITE); tp.setFakeBoldText(true);
+        p.setColor(Color.argb(190, 0, 0, 0));
+        c.drawRect(0,0,W,150,p);
+        p.setColor(Color.argb(200, 255, 200, 100));
+        c.drawRect(0, 146, W, 150, p);
+
+        tp.setTextSize(28); tp.setColor(Color.WHITE); tp.setFakeBoldText(true);
         tp.setTextAlign(Paint.Align.LEFT);
-        c.drawText("HP "+(int)hero.hp+"/"+(int)hero.maxHp, 20, 45, tp);
-        c.drawText("Lv "+hero.level, 20, 90, tp);
+        c.drawText("HP "+(int)hero.hp+"/"+(int)hero.maxHp, 20, 42, tp);
+        c.drawText("Lv "+hero.level, 20, 86, tp);
         tp.setTextAlign(Paint.Align.RIGHT);
-        c.drawText("Gold "+gold, W-20, 45, tp);
-        c.drawText("Wave "+wave+"/3", W-20, 90, tp);
+        c.drawText("Gold "+gold, W-20, 42, tp);
+        c.drawText("Wave "+wave+"/3", W-20, 86, tp);
         tp.setTextAlign(Paint.Align.CENTER);
+
+        // XP bar
         p.setColor(Color.rgb(30,30,50));
-        c.drawRect(0, 130, W, 145, p);
+        c.drawRect(0, 150, W, 165, p);
         p.setColor(Color.rgb(100,200,255));
-        c.drawRect(0, 130, W*(hero.xp/(float)hero.xpNeed), 145, p);
-        drawButton(c, W-80, 60, 120, 70, "EXIT", Color.rgb(120,60,60));
+        c.drawRect(0, 150, W*(hero.xp/(float)hero.xpNeed), 165, p);
+
+        // EXIT circle button
+        drawCircleButton(c, W-75, 75, 45, "X", Color.rgb(150, 60, 60));
     }
 
     void drawAbilityBar(Canvas c) {
         if (hero == null) return;
-        float bh = 130;
-        float by = H - bh/2 - 20;
-        float bw = (W - 80) / 3f;
-        for (int i=0;i<3;i++) {
+        for (int i = 0; i < 3; i++) {
             Ability a = hero.abilities[i];
-            float cx = 40 + bw/2 + i*bw;
+            float bx = W - 80 - i*110;
+            float by = H - 80;
+            float r = 52;
             boolean ready = a.timer <= 0;
-            p.setColor(ready ? a.color : Color.rgb(60,60,60));
-            c.drawRoundRect(new RectF(cx-bw/2+10, by-50, cx+bw/2-10, by+50), 15, 15, p);
+
+            p.setColor(Color.argb(120, 0, 0, 0));
+            c.drawCircle(bx+3, by+3, r+4, p);
+
+            p.setColor(ready ? a.color : Color.rgb(55, 55, 70));
+            c.drawCircle(bx, by, r, p);
+
             if (!ready) {
                 float pct = a.timer / a.cooldown;
-                p.setColor(Color.argb(180, 0,0,0));
-                c.drawRect(cx-bw/2+10, by-50, cx-bw/2+10 + (bw-20)*(1-pct), by+50, p);
+                overlayPaint.setColor(Color.argb(160, 0, 0, 0));
+                overlayPaint.setStyle(Paint.Style.FILL);
+                tmpPath.reset();
+                tmpPath.moveTo(bx, by);
+                tmpPath.arcTo(new RectF(bx-r, by-r, bx+r, by+r), -90, 360*pct, false);
+                tmpPath.close();
+                c.drawPath(tmpPath, overlayPaint);
             }
+
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(ready ? 4 : 2);
+            p.setColor(ready ? Color.WHITE : Color.rgb(100, 100, 120));
+            c.drawCircle(bx, by, r, p);
+            p.setStyle(Paint.Style.FILL);
+
             if (ready) {
-                p.setColor(a.color); p.setAlpha((int)(60+40*(float)Math.sin(time*5)));
-                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(4);
-                c.drawRoundRect(new RectF(cx-bw/2+10, by-50, cx+bw/2-10, by+50), 15, 15, p);
-                p.setStyle(Paint.Style.FILL); p.setAlpha(255);
+                p.setColor(a.color); p.setAlpha((int)(70 + 50 * (float)Math.sin(time*5)));
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(3);
+                c.drawCircle(bx, by, r + 6 + (float)Math.sin(time*5)*3, p);
+                p.setStyle(Paint.Style.FILL);
+                p.setAlpha(255);
             }
-            tp.setTextSize(28); tp.setColor(Color.WHITE); tp.setFakeBoldText(true);
-            c.drawText(a.name, cx, by-10, tp);
-            tp.setTextSize(20);
-            if (!ready) c.drawText((int)a.timer + "s", cx, by+30, tp);
-            else c.drawText("READY", cx, by+30, tp);
+
+            tp.setTextSize(26); tp.setColor(Color.WHITE); tp.setFakeBoldText(true);
+            c.drawText(a.shortName, bx, by + 6, tp);
+
+            if (!ready) {
+                tp.setTextSize(18); tp.setColor(Color.YELLOW);
+                c.drawText((int)Math.ceil(a.timer) + "", bx, by + 26, tp);
+            }
         }
     }
 
+    void drawJoystick(Canvas c) {
+        float bx = joyActive ? joyCx : 180;
+        float by = joyActive ? joyCy : H - 200;
+        // fill
+        p.setColor(Color.argb(35, 255, 255, 255));
+        c.drawCircle(bx, by, JOY_RADIUS, p);
+        // ring
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(5);
+        p.setColor(Color.argb(120, 255, 255, 255));
+        c.drawCircle(bx, by, JOY_RADIUS, p);
+        p.setStyle(Paint.Style.FILL);
+        // knob
+        p.setColor(Color.argb(220, 255, 220, 100));
+        c.drawCircle(bx + joyDx*JOY_RADIUS, by + joyDy*JOY_RADIUS, 50, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(3);
+        p.setColor(Color.WHITE);
+        c.drawCircle(bx + joyDx*JOY_RADIUS, by + joyDy*JOY_RADIUS, 50, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    void drawCircleButton(Canvas c, float x, float y, float r, String label, int color) {
+        p.setColor(Color.argb(120, 0, 0, 0));
+        c.drawCircle(x+3, y+3, r+3, p);
+        p.setColor(color);
+        c.drawCircle(x, y, r, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(3);
+        p.setColor(Color.WHITE);
+        c.drawCircle(x, y, r, p);
+        p.setStyle(Paint.Style.FILL);
+        tp.setTextSize(r*0.75f); tp.setColor(Color.WHITE); tp.setFakeBoldText(true);
+        c.drawText(label, x, y + r*0.28f, tp);
+    }
+
+    // ===== INVENTORY (Diablo-style paperdoll) =====
     void drawInventory(Canvas c) {
-        c.drawColor(Color.rgb(20,15,30));
-        tp.setTextSize(H*0.045f); tp.setColor(Color.rgb(255,210,110)); tp.setFakeBoldText(true);
-        c.drawText("INVENTORY", W/2f, 100, tp);
-        tp.setTextSize(28); tp.setColor(Color.WHITE); tp.setTextAlign(Paint.Align.LEFT);
-        c.drawText("Equipped:", 40, 180, tp);
-        String[] slotNames = {"Weapon","Helm","Chest","Boots","Ring","Amulet"};
-        for (int i=0;i<6;i++) {
-            float cy = 230 + i*110;
-            p.setColor(Color.rgb(50,40,70));
-            c.drawRoundRect(new RectF(40, cy-40, 220, cy+40), 8, 8, p);
-            if (hero.equip[i] != null) {
-                p.setColor(hero.equip[i].rarityColor());
+        c.drawColor(Color.rgb(18, 14, 26));
+
+        // Top bar
+        p.setColor(Color.argb(200, 0, 0, 0));
+        c.drawRect(0, 0, W, 100, p);
+        tp.setTextSize(46); tp.setColor(Color.rgb(255, 210, 110)); tp.setFakeBoldText(true);
+        c.drawText("INVENTORY", W/2, 65, tp);
+
+        // Character platform
+        float charX = W/2f;
+        float charY = H*0.32f;
+        p.setColor(Color.rgb(35, 26, 48));
+        c.drawCircle(charX, charY + 30, 140, p);
+        p.setColor(Color.rgb(55, 42, 75));
+        c.drawCircle(charX, charY + 30, 110, p);
+        p.setColor(Color.argb(120, 255, 220, 120));
+        c.drawCircle(charX, charY + 30, 70, p);
+
+        // Big character
+        if (hero != null) {
+            c.save();
+            c.translate(charX, charY);
+            c.scale(2.2f, 2.2f);
+            drawHeroModel(c, 0, 0, (float)Math.PI/2, false, 0, hero);
+            c.restore();
+        }
+
+        // Equipment slots around
+        float helmY = H*0.16f;
+        float midY  = H*0.30f;
+        float midY2 = H*0.42f;
+        float bootsY = H*0.52f;
+        drawInvSlot(c, W*0.50f, helmY, SLOT_HELM, "HELM");
+        drawInvSlot(c, W*0.13f, midY, SLOT_WEAPON, "WEAPON");
+        drawInvSlot(c, W*0.87f, midY, SLOT_RING, "RING");
+        drawInvSlot(c, W*0.13f, midY2, SLOT_CHEST, "CHEST");
+        drawInvSlot(c, W*0.87f, midY2, SLOT_AMULET, "AMULET");
+        drawInvSlot(c, W*0.50f, bootsY, SLOT_BOOTS, "BOOTS");
+
+        // Stats line
+        if (hero != null) {
+            tp.setTextSize(22); tp.setColor(Color.LTGRAY); tp.setFakeBoldText(false);
+            c.drawText("DMG " + (int)hero.dmg + "  ·  HP " + (int)hero.maxHp
+                    + "  ·  Crit " + (int)(hero.crit*100) + "%  ·  Armor " + (int)(hero.armor*100) + "%",
+                    W/2, H*0.58f - 30, tp);
+        }
+
+        // Bag header
+        tp.setTextSize(28); tp.setColor(Color.WHITE); tp.setFakeBoldText(true);
+        tp.setTextAlign(Paint.Align.LEFT);
+        c.drawText("BAG " + bag.size() + "/15", 25, H*0.58f + 10, tp);
+        tp.setTextAlign(Paint.Align.CENTER);
+
+        // Bag grid
+        int cols = 5;
+        float bagGap = 10;
+        float cellW = (W - 60) / (float)cols;
+        float bagStartY = H*0.58f + 30;
+        float availableH = H - 120 - bagStartY;
+        float cellH = availableH / 3f - bagGap;
+        float cell = Math.min(cellW, cellH);
+        if (cell < 40) cell = 40;
+        float startX = (W - (cols*cell + (cols-1)*bagGap)) / 2f;
+        for (int i = 0; i < 15; i++) {
+            int col = i % cols, row = i / cols;
+            float sx = startX + col*(cell+bagGap);
+            float sy = bagStartY + row*(cell+bagGap);
+            p.setColor(Color.rgb(35, 28, 50));
+            c.drawRoundRect(new RectF(sx, sy, sx+cell, sy+cell), 8, 8, p);
+            p.setColor(Color.rgb(65, 55, 88));
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2);
+            c.drawRoundRect(new RectF(sx, sy, sx+cell, sy+cell), 8, 8, p);
+            p.setStyle(Paint.Style.FILL);
+            if (i < bag.size()) {
+                Item it = bag.get(i);
+                p.setColor(it.rarityColor());
                 p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(3);
-                c.drawRoundRect(new RectF(40, cy-40, 220, cy+40), 8, 8, p);
+                c.drawRoundRect(new RectF(sx, sy, sx+cell, sy+cell), 8, 8, p);
                 p.setStyle(Paint.Style.FILL);
-                drawItemIcon(c, 130, cy, 26, hero.equip[i]);
-                tp.setTextSize(20); tp.setColor(hero.equip[i].rarityColor()); tp.setFakeBoldText(true);
-                tp.setTextAlign(Paint.Align.LEFT);
-                c.drawText(hero.equip[i].name, 240, cy, tp);
-                if (!hero.equip[i].affixes.isEmpty()) {
-                    tp.setTextSize(16); tp.setColor(Color.LTGRAY); tp.setFakeBoldText(false);
-                    c.drawText(hero.equip[i].affixes.get(0), 240, cy+25, tp);
-                }
-            } else {
-                tp.setTextSize(20); tp.setColor(Color.GRAY); tp.setFakeBoldText(false);
-                tp.setTextAlign(Paint.Align.CENTER);
-                c.drawText("("+slotNames[i]+")", 130, cy+5, tp);
+                drawItemIcon(c, sx+cell/2, sy+cell/2, cell*0.32f, it);
             }
         }
-        tp.setTextSize(28); tp.setColor(Color.WHITE); tp.setTextAlign(Paint.Align.LEFT);
-        c.drawText("Bag ("+bag.size()+"/30):", 40, 950, tp);
-        tp.setTextAlign(Paint.Align.CENTER);
-        for (int i=0;i<bag.size() && i<15;i++) {
-            Item it = bag.get(i);
-            float cx = 60 + (i%5)*200;
-            float cy = 1050 + (i/5)*200;
-            p.setColor(Color.rgb(50,40,70));
-            c.drawRoundRect(new RectF(cx, cy-40, cx+180, cy+140), 8, 8, p);
+
+        drawButton(c, W/2f, H-80, W*0.5f, 80, "CLOSE", Color.rgb(100,100,100));
+    }
+
+    void drawInvSlot(Canvas c, float x, float y, int slot, String label) {
+        float sz = Math.min(110, W*0.13f);
+        p.setColor(Color.argb(120, 0, 0, 0));
+        c.drawRoundRect(new RectF(x-sz/2+3, y-sz/2+3, x+sz/2+3, y+sz/2+3), 10, 10, p);
+        p.setColor(Color.rgb(35, 28, 50));
+        c.drawRoundRect(new RectF(x-sz/2, y-sz/2, x+sz/2, y+sz/2), 10, 10, p);
+
+        Item it = hero != null ? hero.equip[slot] : null;
+        if (it != null) {
             p.setColor(it.rarityColor());
             p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(3);
-            c.drawRoundRect(new RectF(cx, cy-40, cx+180, cy+140), 8, 8, p);
+            c.drawRoundRect(new RectF(x-sz/2, y-sz/2, x+sz/2, y+sz/2), 10, 10, p);
             p.setStyle(Paint.Style.FILL);
-            drawItemIcon(c, cx+90, cy+20, 35, it);
-            tp.setTextSize(18); tp.setColor(it.rarityColor()); tp.setFakeBoldText(true);
-            c.drawText(it.name, cx+90, cy+90, tp);
-            tp.setTextSize(14); tp.setColor(Color.LTGRAY); tp.setFakeBoldText(false);
-            c.drawText(it.stats, cx+90, cy+115, tp);
+            drawItemIcon(c, x, y, sz*0.38f, it);
+        } else {
+            p.setColor(Color.rgb(65, 55, 88));
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2);
+            c.drawRoundRect(new RectF(x-sz/2, y-sz/2, x+sz/2, y+sz/2), 10, 10, p);
+            p.setStyle(Paint.Style.FILL);
+            tp.setTextSize(18); tp.setColor(Color.rgb(110, 100, 140)); tp.setFakeBoldText(true);
+            c.drawText(label, x, y+6, tp);
         }
-        drawButton(c, W/2f, H-80, W*0.5f, 90, "CLOSE", Color.rgb(100,100,100));
     }
 
+    // ===== OTHER SCENES =====
     void drawTalents(Canvas c) {
         c.drawColor(Color.rgb(25,15,35));
         tp.setTextSize(H*0.045f); tp.setColor(Color.rgb(180,130,255)); tp.setFakeBoldText(true);
@@ -1289,11 +2007,11 @@ public void pause() {
         c.drawText("Points: "+hero.talentPoints+"  Gold: "+gold, W/2f, 160, tp);
         for (int i=0;i<talents.size();i++) {
             Talent t = talents.get(i);
-            float cy = 240 + i*120;
+            float cy = 240 + i*110;
             int bg = t.rank >= t.maxRank ? Color.rgb(60,60,60) : Color.rgb(90,60,140);
-            drawButton(c, W/2f, cy, W*0.85f, 100, t.name+" ["+t.rank+"/"+t.maxRank+"] - "+t.cost+"g", bg);
-            tp.setTextSize(20); tp.setColor(Color.LTGRAY); tp.setFakeBoldText(false);
-            c.drawText("+"+(t.value*(int)t.value==t.value?(int)t.value:t.value)+" "+t.stat, W/2f, cy+30, tp);
+            drawButton(c, W/2f, cy, W*0.85f, 95, t.name+" ["+t.rank+"/"+t.maxRank+"] - "+t.cost+"g", bg);
+            tp.setTextSize(18); tp.setColor(Color.LTGRAY); tp.setFakeBoldText(false);
+            c.drawText("+"+(t.value*(int)t.value==t.value?(int)t.value:t.value)+" "+t.stat, W/2f, cy+28, tp);
         }
         drawButton(c, W/2f, H-80, W*0.5f, 90, "BACK", Color.rgb(100,100,100));
     }
@@ -1376,8 +2094,54 @@ public void pause() {
     // ===== INPUT =====
     @Override
     public boolean onTouchEvent(MotionEvent ev) {
-        if (ev.getAction() == MotionEvent.ACTION_DOWN) {
-            handleTap(ev.getX(), ev.getY());
+        int action = ev.getActionMasked();
+        float x = ev.getX(), y = ev.getY();
+
+        if (scene == SCENE_DUNGEON || scene == SCENE_CITY) {
+            if (action == MotionEvent.ACTION_DOWN) {
+                if (scene == SCENE_DUNGEON) {
+                    // EXIT circle (top-right)
+                    float exDx = x - (W-75), exDy = y - 75;
+                    if (exDx*exDx + exDy*exDy < 55*55) { returnToCity(); return true; }
+                    // Ability buttons
+                    for (int i = 0; i < 3; i++) {
+                        float bx = W - 80 - i*110, by = H - 80;
+                        if ((x-bx)*(x-bx) + (y-by)*(y-by) < 60*60) {
+                            useAbility(i);
+                            return true;
+                        }
+                    }
+                } else if (scene == SCENE_CITY) {
+                    // HUD buttons
+                    if (y < 200) {
+                        float invDx = x - W*0.14f, invDy = y - 152;
+                        if (invDx*invDx + invDy*invDy < 50*50) { scene = SCENE_INV; sound.play("click"); return true; }
+                        float talDx = x - W*0.86f, talDy = y - 152;
+                        if (talDx*talDx + talDy*talDy < 50*50) { scene = SCENE_TALENTS; sound.play("click"); return true; }
+                        return true;
+                    }
+                }
+                // Joystick start
+                if (x < W*0.55f && y > H*0.35f) {
+                    joyActive = true;
+                    joyCx = x; joyCy = y;
+                    joyDx = 0; joyDy = 0;
+                }
+            } else if (action == MotionEvent.ACTION_MOVE && joyActive) {
+                float dx = x - joyCx, dy = y - joyCy;
+                float d = (float)Math.sqrt(dx*dx + dy*dy);
+                if (d > JOY_RADIUS) { dx = dx/d*JOY_RADIUS; dy = dy/d*JOY_RADIUS; }
+                joyDx = dx / JOY_RADIUS;
+                joyDy = dy / JOY_RADIUS;
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                joyActive = false;
+                joyDx = 0; joyDy = 0;
+            }
+            return true;
+        }
+
+        if (action == MotionEvent.ACTION_DOWN) {
+            handleTap(x, y);
             return true;
         }
         return super.onTouchEvent(ev);
@@ -1401,13 +2165,11 @@ public void pause() {
                     if (y > cy-H*0.06f && y < cy+H*0.06f) { selectedSpec = i; createHero(); sound.play("levelup"); return; }
                 }
                 break;
-            case SCENE_CITY: handleCityTap(x, y); break;
-            case SCENE_DUNGEON: handleDungeonTap(x, y); break;
             case SCENE_INV: handleInvTap(x, y); break;
             case SCENE_TALENTS:
                 for (int i=0;i<talents.size();i++) {
-                    float cy = 240 + i*120;
-                    if (y > cy-50 && y < cy+50) { buyTalent(i); return; }
+                    float cy = 240 + i*110;
+                    if (y > cy-48 && y < cy+48) { buyTalent(i); return; }
                 }
                 if (y > H-125 && y < H-35) scene = SCENE_CITY;
                 break;
@@ -1429,65 +2191,50 @@ public void pause() {
                 if (y > H-125) scene = SCENE_CITY;
                 break;
             case SCENE_DEAD:
-                if (y > H*0.72f && y < H*0.85f) { reset(); scene = SCENE_MENU; }
+                if (y > H*0.72f && y < H*0.85f) reviveAtCity();
                 break;
-        }
-    }
-
-    void handleCityTap(float x, float y) {
-        float sy = H*0.20f, step = H*0.095f;
-        for (int i=0;i<portals.size();i++) {
-            float cy = sy + i*step;
-            if (y > cy-step/2 && y < cy+step/2) { startDungeon(i); return; }
-        }
-        if (y > H-230 && y < H-130) {
-            if (x < W*0.37f) scene = SCENE_INV;
-            else if (x < W*0.67f) scene = SCENE_TALENTS;
-            else scene = SCENE_SMITH;
-            return;
-        }
-        if (y > H-105 && y < H-15) {
-            if (x < W/2f) scene = SCENE_JEWELER;
-            else scene = SCENE_TAVERN;
-        }
-    }
-
-    void handleDungeonTap(float x, float y) {
-        if (x > W-140 && y < 100) { scene = SCENE_CITY; saveGame(); return; }
-        if (y > H - 160) {
-            float bw = (W - 80) / 3f;
-            for (int i = 0; i < 3; i++) {
-                float cx = 40 + bw/2 + i*bw;
-                if (x > cx - bw/2 + 10 && x < cx + bw/2 - 10) {
-                    useAbility(i);
-                    return;
-                }
-            }
-            return;
-        }
-        for (int i=drops.size()-1;i>=0;i--) {
-            Drop d = drops.get(i);
-            if (Math.abs(d.x-(x+camX)) < 80 && Math.abs(d.y-(y+camY)) < 80) {
-                pickupDrop(d);
-                return;
-            }
-        }
-        if (hero != null) {
-            hero.tx = clamp(x+camX, 40, WORLD_W-40);
-            hero.ty = clamp(y+camY, 40, WORLD_H-40);
         }
     }
 
     void handleInvTap(float x, float y) {
         if (y > H-125 && y < H-35) { scene = SCENE_CITY; return; }
-        for (int i=0;i<6;i++) {
-            float cy = 230 + i*110;
-            if (x > 40 && x < 220 && y > cy-40 && y < cy+40) { unequipItem(i); return; }
+
+        // Equipment slots
+        float helmY = H*0.16f;
+        float midY  = H*0.30f;
+        float midY2 = H*0.42f;
+        float bootsY = H*0.52f;
+        float[][] slots = {
+            {W*0.50f, helmY}, {W*0.13f, midY}, {W*0.87f, midY},
+            {W*0.13f, midY2}, {W*0.87f, midY2}, {W*0.50f, bootsY}
+        };
+        int[] slotIds = {SLOT_HELM, SLOT_WEAPON, SLOT_RING, SLOT_CHEST, SLOT_AMULET, SLOT_BOOTS};
+        for (int i = 0; i < slots.length; i++) {
+            float dx = x - slots[i][0], dy = y - slots[i][1];
+            if (dx*dx + dy*dy < 60*60) {
+                unequipItem(slotIds[i]);
+                return;
+            }
         }
-        for (int i=0;i<bag.size() && i<15;i++) {
-            float cx = 60 + (i%5)*200;
-            float cy = 1050 + (i/5)*200;
-            if (x > cx && x < cx+180 && y > cy-40 && y < cy+140) { equipItem(bag.get(i)); return; }
+
+        // Bag grid
+        int cols = 5;
+        float bagGap = 10;
+        float cellW = (W - 60) / (float)cols;
+        float bagStartY = H*0.58f + 30;
+        float availableH = H - 120 - bagStartY;
+        float cellH = availableH / 3f - bagGap;
+        float cell = Math.min(cellW, cellH);
+        if (cell < 40) cell = 40;
+        float startX = (W - (cols*cell + (cols-1)*bagGap)) / 2f;
+        for (int i = 0; i < bag.size() && i < 15; i++) {
+            int col = i % cols, row = i / cols;
+            float sx = startX + col*(cell+bagGap);
+            float sy = bagStartY + row*(cell+bagGap);
+            if (x > sx && x < sx+cell && y > sy && y < sy+cell) {
+                equipItem(bag.get(i));
+                return;
+            }
         }
     }
 
@@ -1613,7 +2360,7 @@ public void pause() {
             h.armor = (float)hs.getDouble("armor");
             h.goldMult = (float)hs.getDouble("goldMult");
             h.hp = h.maxHp;
-            h.x = 540; h.y = 960; h.tx = h.x; h.ty = h.y;
+            h.x = W/2f; h.y = H*0.5f; h.tx = h.x; h.ty = h.y;
             JSONArray eq = o.getJSONArray("equip");
             for (int i=0;i<eq.length() && i<6;i++) {
                 if (!eq.isNull(i)) {
@@ -1632,9 +2379,14 @@ public void pause() {
     }
 
     // ===== DATA CLASSES =====
+    static class Interactable {
+        float x, y, radius;
+        int type, index; // type: 0=smith, 1=jeweler, 2=tavern, 3=portal
+    }
+
     static class Hero {
         int classId, spec;
-        float x, y, tx, ty;
+        float x, y, tx, ty, facing = (float)Math.PI/2;
         float hp, maxHp, dmg, crit, atkSpeed, atkCd, speed, regen, armor, goldMult;
         float lifesteal = 0, chainChance = 0;
         float rallyTimer = 0, evadeTimer = 0;
@@ -1675,24 +2427,24 @@ public void pause() {
         void setupAbilities() {
             switch (classId) {
                 case C_WARRIOR:
-                    abilities[0] = new Ability("Whirlwind","AoE", 3f, Color.rgb(200,60,60));
-                    abilities[1] = new Ability("Charge","Dash", 6f, Color.rgb(200,120,60));
-                    abilities[2] = new Ability("Rally","Heal", 15f, Color.rgb(80,200,100));
+                    abilities[0] = new Ability("Whirlwind","WW","AoE", 3f, Color.rgb(200,60,60));
+                    abilities[1] = new Ability("Charge","CH","Dash", 6f, Color.rgb(200,120,60));
+                    abilities[2] = new Ability("Rally","RL","Heal", 15f, Color.rgb(80,200,100));
                     break;
                 case C_MAGE:
-                    abilities[0] = new Ability("Fireball","Burst", 3f, Color.rgb(220,120,40));
-                    abilities[1] = new Ability("Frost Nova","Slow", 8f, Color.rgb(80,180,220));
-                    abilities[2] = new Ability("Teleport","Blink", 10f, Color.rgb(120,80,220));
+                    abilities[0] = new Ability("Fireball","FB","Burst", 3f, Color.rgb(220,120,40));
+                    abilities[1] = new Ability("Frost Nova","FN","Slow", 8f, Color.rgb(80,180,220));
+                    abilities[2] = new Ability("Teleport","TP","Blink", 10f, Color.rgb(120,80,220));
                     break;
                 case C_HUNTER:
-                    abilities[0] = new Ability("Multi-shot","Burst", 4f, Color.rgb(100,200,100));
-                    abilities[1] = new Ability("Trap","Ground", 8f, Color.rgb(180,140,60));
-                    abilities[2] = new Ability("Evasion","Dodge", 15f, Color.rgb(200,200,100));
+                    abilities[0] = new Ability("Multi-shot","MS","Burst", 4f, Color.rgb(100,200,100));
+                    abilities[1] = new Ability("Trap","TR","Ground", 8f, Color.rgb(180,140,60));
+                    abilities[2] = new Ability("Evasion","EV","Dodge", 15f, Color.rgb(200,200,100));
                     break;
                 case C_NECRO:
-                    abilities[0] = new Ability("Summon","Pet", 12f, Color.rgb(180,180,180));
-                    abilities[1] = new Ability("Bone Spear","Pierce", 5f, Color.rgb(220,220,220));
-                    abilities[2] = new Ability("Life Drain","Drain", 10f, Color.rgb(180,60,120));
+                    abilities[0] = new Ability("Summon","SM","Pet", 12f, Color.rgb(180,180,180));
+                    abilities[1] = new Ability("Bone Spear","BS","Pierce", 5f, Color.rgb(220,220,220));
+                    abilities[2] = new Ability("Life Drain","LD","Drain", 10f, Color.rgb(180,60,120));
                     break;
             }
         }
@@ -1713,10 +2465,12 @@ public void pause() {
     }
 
     static class Ability {
-        String name, desc;
+        String name, shortName, desc;
         float cooldown, timer;
         int color;
-        Ability(String n, String d, float cd, int col) { name=n; desc=d; cooldown=cd; color=col; timer=0; }
+        Ability(String n, String sn, String d, float cd, int col) {
+            name=n; shortName=sn; desc=d; cooldown=cd; color=col; timer=0;
+        }
     }
 
     static class Enemy {
