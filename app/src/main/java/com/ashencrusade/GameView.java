@@ -78,23 +78,42 @@ public class GameView extends SurfaceView implements Runnable {
 
     // ===== LOOP =====
     public void run() {
-        long last = System.currentTimeMillis();
-        while (running) {
-            if (!holder.getSurface().isValid()) continue;
-            long now = System.currentTimeMillis();
-            float dt = Math.min(0.1f, (now-last)/1000f);
-            last = now;
-            try { update(dt); } catch (Exception e) { e.printStackTrace(); }
-            Canvas c = holder.lockCanvas();
-            if (c != null) {
-                W = c.getWidth(); H = c.getHeight();
+    long last = System.currentTimeMillis();
+    while (running) {
+        if (!holder.getSurface().isValid()) {
+            try { Thread.sleep(16); } catch (Exception e) {}
+            continue;
+        }
+        long now = System.currentTimeMillis();
+        float dt = Math.min(0.1f, (now - last) / 1000f);
+        last = now;
+        try { update(dt); } catch (Exception e) { e.printStackTrace(); }
+        Canvas c = holder.lockCanvas();
+        if (c != null) {
+            int cw = c.getWidth();
+            int ch = c.getHeight();
+            if (cw > 0 && ch > 0) { W = cw; H = ch; }
+            if (W > 0 && H > 0) {
                 try { render(c); } catch (Exception e) { e.printStackTrace(); }
-                holder.unlockCanvasAndPost(c);
             }
+            holder.unlockCanvasAndPost(c);
         }
     }
-    public void resume() { running=true; thread=new Thread(this); thread.start(); }
-    public void pause() { running=false; try { if (thread!=null) thread.join(); } catch (Exception e) {} }
+}
+    public void resume() {
+    if (running) return;
+    running = true;
+    thread = new Thread(this);
+    thread.start();
+}
+
+public void pause() {
+    running = false;
+    if (thread != null) {
+        try { thread.join(); } catch (Exception e) {}
+        thread = null;
+    }
+}
 
     // ===== UPDATE =====
     void update(float dt) {
