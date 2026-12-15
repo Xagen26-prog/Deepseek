@@ -16,7 +16,8 @@ public class GameView extends SurfaceView implements Runnable {
     static final int SLOT_WEAPON=0, SLOT_HELM=1, SLOT_CHEST=2, SLOT_BOOTS=3, SLOT_RING=4, SLOT_AMULET=5;
     static final int R_COMMON=0, R_MAGIC=1, R_RARE=2, R_LEGEND=3;
     static final int SCENE_MENU=0, SCENE_CLASS=1, SCENE_SPEC=2, SCENE_CITY=3, SCENE_DUNGEON=4,
-                     SCENE_INV=5, SCENE_TALENTS=6, SCENE_SMITH=7, SCENE_JEWELER=8, SCENE_TAVERN=9, SCENE_DEAD=10;
+                     SCENE_INV=5, SCENE_TALENTS=6, SCENE_SMITH=7, SCENE_JEWELER=8, SCENE_TAVERN=9,
+                     SCENE_DEAD=10, SCENE_SKILLS=11;
     static final float WORLD_W=2400, WORLD_H=2400;
     static final int ORANGE = Color.rgb(255, 165, 0);
 
@@ -43,6 +44,8 @@ public class GameView extends SurfaceView implements Runnable {
     List<FNum> fnums = new ArrayList<>();
     List<Item> bag = new ArrayList<>();
     List<Interactable> cityInteractables = new ArrayList<>();
+    List<List<SkillDef>> classSkillDefs = new ArrayList<>();
+    List<Integer> skillSelection = new ArrayList<>();
 
     int gold = 0, kills = 0, wave = 0, dungeonTier = 0;
     int lastInteraction = -1;
@@ -70,6 +73,7 @@ public class GameView extends SurfaceView implements Runnable {
         tp.setTextAlign(Paint.Align.CENTER);
         initPortals();
         initTalents();
+        initSkills();
         loadGame();
     }
 
@@ -79,6 +83,8 @@ public class GameView extends SurfaceView implements Runnable {
         portals.add(new Portal("Cavern", Color.rgb(140,100,70), 3));
         portals.add(new Portal("Crypt", Color.rgb(110,90,160), 4));
         portals.add(new Portal("Hellrift", Color.rgb(220,60,60), 5));
+        portals.add(new Portal("Frozen Peak", Color.rgb(120,200,255), 6));
+        portals.add(new Portal("Plague Swamp", Color.rgb(100,200,90), 7));
     }
 
     void initTalents() {
@@ -90,6 +96,62 @@ public class GameView extends SurfaceView implements Runnable {
         talents.add(new Talent("Fury","atkSpeed",0.05f,5,150));
         talents.add(new Talent("Fortune","gold",0.1f,5,100));
         talents.add(new Talent("Armor","armor",0.05f,5,120));
+    }
+
+    void initSkills() {
+        classSkillDefs.clear();
+
+        List<SkillDef> w = new ArrayList<>();
+        w.add(new SkillDef(0, 0, "Whirlwind", "AoE slash around you", 3f, Color.rgb(200,60,60)));
+        w.add(new SkillDef(1, 1, "Charge", "Dash forward and damage", 6f, Color.rgb(200,120,60)));
+        w.add(new SkillDef(2, 2, "Rally", "Heal and faster attacks", 15f, Color.rgb(80,200,100)));
+        w.add(new SkillDef(3, 3, "Ground Slam", "Stun nearby enemies", 8f, Color.rgb(180,90,50)));
+        w.add(new SkillDef(4, 4, "Iron Skin", "Reduce damage taken", 14f, Color.rgb(120,140,160)));
+        classSkillDefs.add(w);
+
+        List<SkillDef> m = new ArrayList<>();
+        m.add(new SkillDef(0, 5, "Fireball", "Big fire projectile", 3f, Color.rgb(220,120,40)));
+        m.add(new SkillDef(1, 6, "Frost Nova", "Freeze around you", 8f, Color.rgb(80,180,220)));
+        m.add(new SkillDef(2, 7, "Teleport", "Blink forward", 10f, Color.rgb(120,80,220)));
+        m.add(new SkillDef(3, 8, "Meteor", "Huge AoE strike", 10f, Color.rgb(255,80,20)));
+        m.add(new SkillDef(4, 9, "Lightning", "Chain lightning", 6f, Color.rgb(120,200,255)));
+        classSkillDefs.add(m);
+
+        List<SkillDef> h = new ArrayList<>();
+        h.add(new SkillDef(0, 10, "Multi-shot", "Fan of arrows", 4f, Color.rgb(100,200,100)));
+        h.add(new SkillDef(1, 11, "Trap", "Slow zone", 8f, Color.rgb(180,140,60)));
+        h.add(new SkillDef(2, 12, "Evasion", "Brief invulnerability", 15f, Color.rgb(200,200,100)));
+        h.add(new SkillDef(3, 13, "Rain of Arrows", "AoE arrows", 9f, Color.rgb(140,220,120)));
+        h.add(new SkillDef(4, 14, "Explosive Arrow", "Blast on hit", 7f, Color.rgb(255,160,60)));
+        classSkillDefs.add(h);
+
+        List<SkillDef> n = new ArrayList<>();
+        n.add(new SkillDef(0, 15, "Summon", "Raise skeletons", 12f, Color.rgb(180,180,180)));
+        n.add(new SkillDef(1, 16, "Bone Spear", "Piercing shot", 5f, Color.rgb(220,220,220)));
+        n.add(new SkillDef(2, 17, "Life Drain", "Drain nearby life", 10f, Color.rgb(180,60,120)));
+        n.add(new SkillDef(3, 18, "Corpse Burst", "AoE explosion", 8f, Color.rgb(150,60,80)));
+        n.add(new SkillDef(4, 19, "Bone Armor", "Shield and speed", 14f, Color.rgb(200,200,220)));
+        classSkillDefs.add(n);
+    }
+
+    void buildHeroAbilities(Hero h) {
+        if (h == null) return;
+        List<SkillDef> pool = classSkillDefs.get(h.classId);
+        for (int i = 0; i < 3; i++) {
+            int id = h.selectedSkills[i];
+            SkillDef def = null;
+            for (SkillDef d : pool) if (d.id == id) { def = d; break; }
+            if (def == null) def = pool.get(0);
+            Ability ab = new Ability();
+            ab.id = def.id;
+            ab.name = def.name;
+            ab.desc = def.desc;
+            ab.cooldown = def.cd;
+            ab.color = def.color;
+            ab.icon = def.icon;
+            ab.timer = 0;
+            h.abilities[i] = ab;
+        }
     }
 
     public void run() {
@@ -164,6 +226,28 @@ public class GameView extends SurfaceView implements Runnable {
         return false;
     }
 
+    void moveEnemy(Enemy e, float mx, float my) {
+        float nx = clamp(e.x + mx, 30, WORLD_W - 30);
+        float ny = clamp(e.y + my, 30, WORLD_H - 30);
+        if (isWalkable(nx, ny)) {
+            e.x = nx;
+            e.y = ny;
+        } else if (isWalkable(nx, e.y)) {
+            e.x = nx;
+        } else if (isWalkable(e.x, ny)) {
+            e.y = ny;
+        }
+    }
+
+    void damageHero(float rawDmg, boolean bigFnum) {
+        if (hero == null || hero.evadeTimer > 0) return;
+        float dmg = rawDmg * (1 - hero.armor);
+        if (hero.ironTimer > 0) dmg *= 0.4f;
+        hero.hp -= dmg;
+        fnums.add(new FNum(hero.x, hero.y - 30, dmg, bigFnum, true));
+        shake = Math.max(shake, 0.25f);
+    }
+
     void updateDungeon(float dt) {
         if (hero == null || hero.hp <= 0) {
             sound.play("dead");
@@ -172,6 +256,8 @@ public class GameView extends SurfaceView implements Runnable {
         }
 
         hero.hp = Math.min(hero.maxHp, hero.hp + hero.regen * dt);
+        if (hero.ironTimer > 0) hero.ironTimer -= dt;
+        if (hero.slowTimer > 0) hero.slowTimer -= dt;
 
         for (Companion c : companions) {
             if (c.heal > 0) {
@@ -186,7 +272,7 @@ public class GameView extends SurfaceView implements Runnable {
         }
 
         float mag = (float) Math.sqrt(joyDx * joyDx + joyDy * joyDy);
-        float spd = hero.speed * (hero.evadeTimer > 0 ? 1.5f : 1f);
+        float spd = hero.speed * (hero.evadeTimer > 0 ? 1.5f : 1f) * (hero.slowTimer > 0 ? 0.5f : 1f);
         if (mag > 0.1f) {
             float nx = hero.x + joyDx * spd * dt;
             float ny = hero.y + joyDy * spd * dt;
@@ -247,8 +333,11 @@ public class GameView extends SurfaceView implements Runnable {
             float cdx = hero.x - c.x, cdy = hero.y - c.y;
             float cd = (float) Math.sqrt(cdx * cdx + cdy * cdy);
             if (cd > 80) {
-                c.x += cdx / cd * c.speed * dt;
-                c.y += cdy / cd * c.speed * dt;
+                float ncx = c.x + cdx / cd * c.speed * dt;
+                float ncy = c.y + cdy / cd * c.speed * dt;
+                if (isWalkable(ncx, ncy)) { c.x = ncx; c.y = ncy; }
+                else if (isWalkable(ncx, c.y)) c.x = ncx;
+                else if (isWalkable(c.x, ncy)) c.y = ncy;
             }
             c.atkCd -= dt;
             if (c.atkCd <= 0) {
@@ -263,9 +352,9 @@ public class GameView extends SurfaceView implements Runnable {
         }
 
         spawnTimer -= dt;
-        if (spawnTimer <= 0 && enemies.size() < 10 && wave < 3) {
+        if (spawnTimer <= 0 && enemies.size() < 12 && wave < 3) {
             spawnEnemy();
-            spawnTimer = 1.4f - dungeonTier * 0.1f;
+            spawnTimer = 1.4f - dungeonTier * 0.08f;
         }
 
         for (int i = enemies.size() - 1; i >= 0; i--) {
@@ -275,9 +364,9 @@ public class GameView extends SurfaceView implements Runnable {
                 enemies.remove(i);
                 kills++;
                 gold += (int) (e.gold * hero.goldMult);
-                gainXp(e.isBoss ? 100 + dungeonTier * 50 : 15 + dungeonTier * 8);
+                gainXp(e.isBoss ? 120 + dungeonTier * 55 : 15 + dungeonTier * 8);
                 sound.play(e.isBoss ? "boss" : "kill");
-                explode(e.x, e.y, e.color, e.isBoss ? 40 : 12);
+                explode(e.x, e.y, e.color, e.isBoss ? 50 : 14);
                 if (e.isBoss) {
                     shake = 1f;
                     sound.play("levelup");
@@ -308,9 +397,7 @@ public class GameView extends SurfaceView implements Runnable {
             float hx = pl.x - hero.x, hy = pl.y - hero.y;
             if (hx * hx + hy * hy < pl.r * pl.r && pl.hitCd <= 0) {
                 if (!pl.isTrap) {
-                    hero.hp -= pl.dmg;
-                    fnums.add(new FNum(hero.x, hero.y - 30, pl.dmg, true, true));
-                    shake = Math.max(shake, 0.2f);
+                    damageHero(pl.dmg, true);
                 }
                 pl.hitCd = 0.5f;
             }
@@ -326,16 +413,17 @@ public class GameView extends SurfaceView implements Runnable {
                 projs.remove(i);
                 continue;
             }
+            if (!isWalkable(pr.x, pr.y)) {
+                explode(pr.x, pr.y, pr.color, 3);
+                projs.remove(i);
+                continue;
+            }
             if (pr.hostile) {
                 float hx = pr.x - hero.x, hy = pr.y - hero.y;
                 if (hx * hx + hy * hy < 900) {
-                    if (hero.evadeTimer <= 0) {
-                        float dmg = pr.dmg * (1 - hero.armor);
-                        hero.hp -= dmg;
-                        fnums.add(new FNum(hero.x, hero.y - 30, dmg, false, true));
-                    }
+                    damageHero(pr.dmg, false);
+                    if (pr.slow && hero.slowTimer < 2f) hero.slowTimer = 2f;
                     explode(pr.x, pr.y, pr.color, 5);
-                    shake = Math.max(shake, 0.3f);
                     projs.remove(i);
                 }
             } else {
@@ -355,6 +443,19 @@ public class GameView extends SurfaceView implements Runnable {
                             if (n != null) {
                                 n.hp -= pr.dmg * 0.5f;
                                 projs.add(new Proj(e.x, e.y, (n.x - e.x) * 3, (n.y - e.y) * 3, pr.dmg * 0.5f, Color.CYAN, false, false));
+                            }
+                        }
+                        if (pr.aoeRadius > 0) {
+                            explode(e.x, e.y, pr.color, 18);
+                            shake = Math.max(shake, 0.25f);
+                            for (Enemy other : enemies) {
+                                if (other == e) continue;
+                                float ox = other.x - e.x, oy = other.y - e.y;
+                                if (ox * ox + oy * oy < pr.aoeRadius * pr.aoeRadius) {
+                                    other.hp -= pr.dmg * 0.6f;
+                                    other.flash = 0.15f;
+                                    fnums.add(new FNum(other.x, other.y - 20, pr.dmg * 0.6f, false, false));
+                                }
                             }
                         }
                         if (!pr.pierce) {
@@ -399,19 +500,16 @@ public class GameView extends SurfaceView implements Runnable {
             case 0:
                 e.atkCd -= dt;
                 if (e.atkCd <= 0) {
-                    e.x += dx / d * 80;
-                    e.y += dy / d * 80;
+                    moveEnemy(e, dx / d * 80, dy / d * 80);
                     e.atkCd = 0.7f;
                 }
                 break;
             case 1:
-                e.x += dx / d * e.speed * slow * dt;
-                e.y += dy / d * e.speed * slow * dt;
+                moveEnemy(e, dx / d * e.speed * slow * dt, dy / d * e.speed * slow * dt);
                 break;
             case 2:
                 if (d > 220) {
-                    e.x += dx / d * e.speed * slow * dt;
-                    e.y += dy / d * e.speed * slow * dt;
+                    moveEnemy(e, dx / d * e.speed * slow * dt, dy / d * e.speed * slow * dt);
                 }
                 e.atkCd -= dt;
                 if (e.atkCd <= 0) {
@@ -420,25 +518,29 @@ public class GameView extends SurfaceView implements Runnable {
                 }
                 break;
             case 3:
-                e.x += dx / d * e.speed * 1.6f * slow * dt;
-                e.y += dy / d * e.speed * 1.6f * slow * dt;
+                moveEnemy(e, dx / d * e.speed * 1.6f * slow * dt, dy / d * e.speed * 1.6f * slow * dt);
                 break;
             case 4:
                 e.atkCd -= dt;
                 if (e.atkCd <= 0) {
-                    float a = rng.nextFloat() * 6.28f;
-                    e.x = clamp(hero.x + (float) Math.cos(a) * 200, 50, WORLD_W - 50);
-                    e.y = clamp(hero.y + (float) Math.sin(a) * 200, 50, WORLD_H - 50);
+                    for (int tries = 0; tries < 10; tries++) {
+                        float a = rng.nextFloat() * 6.28f;
+                        float tx = clamp(hero.x + (float) Math.cos(a) * 200, 50, WORLD_W - 50);
+                        float ty = clamp(hero.y + (float) Math.sin(a) * 200, 50, WORLD_H - 50);
+                        if (isWalkable(tx, ty)) {
+                            e.x = tx;
+                            e.y = ty;
+                            break;
+                        }
+                    }
                     e.atkCd = 3f;
                     explode(e.x, e.y, e.color, 8);
                 }
-                e.x += dx / d * e.speed * slow * dt;
-                e.y += dy / d * e.speed * slow * dt;
+                moveEnemy(e, dx / d * e.speed * slow * dt, dy / d * e.speed * slow * dt);
                 break;
             case 5:
                 if (d > 260) {
-                    e.x += dx / d * e.speed * slow * dt;
-                    e.y += dy / d * e.speed * slow * dt;
+                    moveEnemy(e, dx / d * e.speed * slow * dt, dy / d * e.speed * slow * dt);
                 }
                 e.atkCd -= dt;
                 if (e.atkCd <= 0) {
@@ -453,8 +555,7 @@ public class GameView extends SurfaceView implements Runnable {
                 }
                 break;
             case 6:
-                e.x += dx / d * e.speed * slow * dt;
-                e.y += dy / d * e.speed * slow * dt;
+                moveEnemy(e, dx / d * e.speed * slow * dt, dy / d * e.speed * slow * dt);
                 e.atkCd -= dt;
                 if (e.atkCd <= 0) {
                     for (Enemy o : enemies) {
@@ -465,8 +566,17 @@ public class GameView extends SurfaceView implements Runnable {
                 }
                 break;
             case 7:
-                e.x += dx / d * e.speed * 0.5f * slow * dt;
-                e.y += dy / d * e.speed * 0.5f * slow * dt;
+                moveEnemy(e, dx / d * e.speed * 0.5f * slow * dt, dy / d * e.speed * 0.5f * slow * dt);
+                break;
+            case 8:
+                e.atkCd -= dt;
+                if (e.atkCd <= 0 && d < 450) {
+                    moveEnemy(e, dx / d * 180, dy / d * 180);
+                    explode(e.x, e.y, e.color, 6);
+                    e.atkCd = 2f;
+                } else {
+                    moveEnemy(e, dx / d * e.speed * slow * dt, dy / d * e.speed * slow * dt);
+                }
                 break;
         }
     }
@@ -475,14 +585,11 @@ public class GameView extends SurfaceView implements Runnable {
         e.atkCd -= dt;
         switch (e.bossType) {
             case 0:
-                if (d > 250) {
-                    e.x += dx / d * e.speed * dt;
-                    e.y += dy / d * e.speed * dt;
-                }
+                if (d > 250) moveEnemy(e, dx / d * e.speed * dt, dy / d * e.speed * dt);
                 if (e.atkCd <= 0) {
                     for (int i = 0; i < 3; i++) {
                         float a = rng.nextFloat() * 6.28f;
-                        spawnMinion(e.x + (float) Math.cos(a) * 60, e.y + (float) Math.sin(a) * 60);
+                        spawnMinion(e.x + (float) Math.cos(a) * 60, e.y + (float) Math.sin(a) * 60, Color.rgb(200,80,80));
                     }
                     e.atkCd = 5f;
                 }
@@ -495,23 +602,16 @@ public class GameView extends SurfaceView implements Runnable {
             case 1:
                 e.chargeCd -= dt;
                 if (e.charging) {
-                    e.x += e.chargeVx * dt;
-                    e.y += e.chargeVy * dt;
-                    e.x = clamp(e.x, 50, WORLD_W - 50);
-                    e.y = clamp(e.y, 50, WORLD_H - 50);
+                    moveEnemy(e, e.chargeVx * dt, e.chargeVy * dt);
                     e.chargeTime -= dt;
                     if (e.chargeTime <= 0) e.charging = false;
                     if (d < 80) {
-                        hero.hp -= e.dmg * (1 - hero.armor);
-                        fnums.add(new FNum(hero.x, hero.y - 30, e.dmg, false, true));
+                        damageHero(e.dmg, true);
                         e.chargeCd = 4f;
                         e.charging = false;
                     }
                 } else {
-                    if (d > 120) {
-                        e.x += dx / d * e.speed * dt;
-                        e.y += dy / d * e.speed * dt;
-                    }
+                    if (d > 120) moveEnemy(e, dx / d * e.speed * dt, dy / d * e.speed * dt);
                     if (e.chargeCd <= 0) {
                         e.charging = true;
                         e.chargeTime = 1.2f;
@@ -521,10 +621,7 @@ public class GameView extends SurfaceView implements Runnable {
                 }
                 break;
             case 2:
-                if (d > 220) {
-                    e.x += dx / d * e.speed * dt;
-                    e.y += dy / d * e.speed * dt;
-                }
+                if (d > 220) moveEnemy(e, dx / d * e.speed * dt, dy / d * e.speed * dt);
                 if (e.atkCd <= 0) {
                     Pool pl = new Pool();
                     pl.x = hero.x;
@@ -534,6 +631,7 @@ public class GameView extends SurfaceView implements Runnable {
                     pl.dmg = e.dmg * 0.5f;
                     pl.life = 3f;
                     pl.hitCd = 0.5f;
+                    pl.color = ORANGE;
                     pools.add(pl);
                     e.atkCd = 2.5f;
                 }
@@ -550,10 +648,7 @@ public class GameView extends SurfaceView implements Runnable {
                 }
                 break;
             case 3:
-                if (d > 260) {
-                    e.x += dx / d * e.speed * dt;
-                    e.y += dy / d * e.speed * dt;
-                }
+                if (d > 260) moveEnemy(e, dx / d * e.speed * dt, dy / d * e.speed * dt);
                 e.spellCd -= dt;
                 if (e.spellCd <= 0) {
                     int orbs = 12;
@@ -562,7 +657,7 @@ public class GameView extends SurfaceView implements Runnable {
                         projs.add(new Proj(e.x, e.y,
                                 (float) Math.cos(a) * 200,
                                 (float) Math.sin(a) * 200,
-                                e.dmg * 0.8f, Color.rgb(150, 100, 255), true, false));
+                                e.dmg * 0.8f, Color.rgb(150,100,255), true, false));
                     }
                     e.spellCd = 2.5f;
                 }
@@ -573,10 +668,7 @@ public class GameView extends SurfaceView implements Runnable {
                 break;
             case 4:
                 boolean phase2 = e.hp < e.maxHp * 0.5f;
-                if (d > 180) {
-                    e.x += dx / d * e.speed * dt;
-                    e.y += dy / d * e.speed * dt;
-                }
+                if (d > 180) moveEnemy(e, dx / d * e.speed * dt, dy / d * e.speed * dt);
                 if (e.atkCd <= 0) {
                     int shots = phase2 ? 16 : 10;
                     for (int i = 0; i < shots; i++) {
@@ -593,7 +685,7 @@ public class GameView extends SurfaceView implements Runnable {
                     if (phase2) {
                         for (int i = 0; i < 4; i++) {
                             float a = rng.nextFloat() * 6.28f;
-                            spawnMinion(e.x + (float) Math.cos(a) * 80, e.y + (float) Math.sin(a) * 80);
+                            spawnMinion(e.x + (float) Math.cos(a) * 80, e.y + (float) Math.sin(a) * 80, Color.rgb(200,80,80));
                         }
                         e.spellCd = 6f;
                     } else {
@@ -605,15 +697,74 @@ public class GameView extends SurfaceView implements Runnable {
                         pl.dmg = e.dmg * 0.6f;
                         pl.life = 3f;
                         pl.hitCd = 0.5f;
+                        pl.color = Color.RED;
                         pools.add(pl);
                         e.spellCd = 3.5f;
                     }
                 }
                 break;
+            case 5:
+                if (d > 220) moveEnemy(e, dx / d * e.speed * dt, dy / d * e.speed * dt);
+                if (e.atkCd <= 0) {
+                    int shots = 14;
+                    for (int i = 0; i < shots; i++) {
+                        float a = (float) (i * Math.PI * 2 / shots + time * 0.3f);
+                        Proj pr = new Proj(e.x, e.y,
+                                (float) Math.cos(a) * 190,
+                                (float) Math.sin(a) * 190,
+                                e.dmg * 0.6f, Color.rgb(150,220,255), true, false);
+                        pr.slow = true;
+                        projs.add(pr);
+                    }
+                    e.atkCd = 3.2f;
+                }
+                e.spellCd -= dt;
+                if (e.spellCd <= 0) {
+                    Proj pr = new Proj(e.x, e.y, dx / d * 360, dy / d * 360, e.dmg, Color.rgb(200,240,255), true, false);
+                    pr.slow = true;
+                    projs.add(pr);
+                    e.spellCd = 2f;
+                }
+                break;
+            case 6:
+                if (d > 200) moveEnemy(e, dx / d * e.speed * dt, dy / d * e.speed * dt);
+                if (e.atkCd <= 0) {
+                    for (int i = 0; i < 3; i++) {
+                        float a = rng.nextFloat() * 6.28f;
+                        Pool pl = new Pool();
+                        pl.x = clamp(hero.x + (float) Math.cos(a) * 90, 60, WORLD_W - 60);
+                        pl.y = clamp(hero.y + (float) Math.sin(a) * 90, 60, WORLD_H - 60);
+                        pl.r = 30;
+                        pl.maxR = 110;
+                        pl.dmg = e.dmg * 0.45f;
+                        pl.life = 3.5f;
+                        pl.hitCd = 0.5f;
+                        pl.color = Color.rgb(90,220,80);
+                        pools.add(pl);
+                    }
+                    e.atkCd = 3f;
+                }
+                e.spellCd -= dt;
+                if (e.spellCd <= 0) {
+                    float base = (float) Math.atan2(dy, dx);
+                    for (int i = -2; i <= 2; i++) {
+                        projs.add(new Proj(e.x, e.y,
+                                (float) Math.cos(base + i * 0.22f) * 230,
+                                (float) Math.sin(base + i * 0.22f) * 230,
+                                e.dmg * 0.7f, Color.rgb(120,255,120), true, false));
+                    }
+                    e.spellCd = 2.2f;
+                }
+                e.chargeCd -= dt;
+                if (e.chargeCd <= 0) {
+                    spawnMinion(e.x + 50, e.y + 50, Color.rgb(100,200,100));
+                    e.chargeCd = 6f;
+                }
+                break;
         }
     }
 
-    void spawnMinion(float x, float y) {
+    void spawnMinion(float x, float y, int color) {
         Enemy m = new Enemy();
         m.x = x;
         m.y = y;
@@ -623,27 +774,46 @@ public class GameView extends SurfaceView implements Runnable {
         m.r = 20;
         m.speed = 90;
         m.gold = 5;
-        m.color = Color.rgb(200, 80, 80);
+        m.color = color;
         m.atkCd = 1f;
+        if (!isWalkable(m.x, m.y)) {
+            for (int k = 0; k < 8; k++) {
+                float a = k * 0.785f;
+                float tx = m.x + (float) Math.cos(a) * 60;
+                float ty = m.y + (float) Math.sin(a) * 60;
+                if (isWalkable(tx, ty)) {
+                    m.x = tx;
+                    m.y = ty;
+                    break;
+                }
+            }
+        }
+        if (!isWalkable(m.x, m.y)) return;
         enemies.add(m);
     }
 
     void spawnEnemy() {
         if (rooms.isEmpty()) return;
         Room r = null;
-        for (int tries = 0; tries < 6; tries++) {
+        for (int tries = 0; tries < 10; tries++) {
             Room cand = rooms.get(rng.nextInt(rooms.size()));
             float dx = cand.cx - hero.x, dy = cand.cy - hero.y;
-            if (dx * dx + dy * dy > 400 * 400) {
+            if (dx * dx + dy * dy > 350 * 350) {
                 r = cand;
                 break;
             }
         }
         if (r == null) r = rooms.get(rng.nextInt(rooms.size()));
-        float x = r.x + 60 + rng.nextFloat() * Math.max(1, r.w - 120);
-        float y = r.y + 60 + rng.nextFloat() * Math.max(1, r.h - 120);
+        float x = 0, y = 0;
+        boolean found = false;
+        for (int tries = 0; tries < 10; tries++) {
+            float tx = r.x + 60 + rng.nextFloat() * Math.max(1, r.w - 120);
+            float ty = r.y + 60 + rng.nextFloat() * Math.max(1, r.h - 120);
+            if (isWalkable(tx, ty)) { x = tx; y = ty; found = true; break; }
+        }
+        if (!found) { x = r.cx; y = r.cy; }
 
-        int maxT = Math.min(8, 2 + dungeonTier);
+        int maxT = Math.min(9, 2 + dungeonTier);
         int type = rng.nextInt(maxT);
         Enemy e = new Enemy();
         e.x = x;
@@ -662,14 +832,15 @@ public class GameView extends SurfaceView implements Runnable {
 
     int enemyColor(int t) {
         switch (t) {
-            case 0: return Color.rgb(80, 200, 80);
-            case 1: return Color.rgb(140, 190, 110);
-            case 2: return Color.rgb(225, 225, 205);
-            case 3: return Color.rgb(150, 90, 60);
-            case 4: return Color.rgb(110, 110, 180);
-            case 5: return Color.rgb(210, 60, 60);
-            case 6: return Color.rgb(180, 140, 60);
-            case 7: return Color.rgb(120, 120, 120);
+            case 0: return Color.rgb(80,200,80);
+            case 1: return Color.rgb(140,190,110);
+            case 2: return Color.rgb(225,225,205);
+            case 3: return Color.rgb(150,90,60);
+            case 4: return Color.rgb(110,110,180);
+            case 5: return Color.rgb(210,60,60);
+            case 6: return Color.rgb(180,140,60);
+            case 7: return Color.rgb(120,120,120);
+            case 8: return Color.rgb(160,60,160);
         }
         return Color.RED;
     }
@@ -690,14 +861,15 @@ public class GameView extends SurfaceView implements Runnable {
         b.x = far.cx;
         b.y = far.cy;
         b.isBoss = true;
-        b.bossType = Math.min(dungeonTier, 4);
+        b.bossType = (dungeonTier - 1) % 7;
+        if (b.bossType < 0) b.bossType = 0;
         float s = 1 + dungeonTier * 0.9f;
-        b.maxHp = b.hp = 400 * s;
+        b.maxHp = b.hp = 420 * s;
         b.dmg = 18 * s;
         b.r = 70;
         b.speed = 70 + dungeonTier * 8;
-        b.gold = 300 + dungeonTier * 150;
-        b.color = bossColor(dungeonTier);
+        b.gold = 320 + dungeonTier * 160;
+        b.color = bossColor(b.bossType);
         b.atkCd = 2f;
         b.spellCd = 3f;
         b.chargeCd = 2f;
@@ -708,13 +880,20 @@ public class GameView extends SurfaceView implements Runnable {
 
     int bossColor(int t) {
         switch (t) {
-            case 0: return Color.rgb(180, 140, 220);
-            case 1: return Color.rgb(200, 180, 120);
-            case 2: return Color.rgb(255, 120, 40);
-            case 3: return Color.rgb(120, 80, 220);
-            case 4: return Color.rgb(255, 40, 40);
+            case 0: return Color.rgb(180,140,220);
+            case 1: return Color.rgb(200,180,120);
+            case 2: return Color.rgb(255,120,40);
+            case 3: return Color.rgb(120,80,220);
+            case 4: return Color.rgb(255,40,40);
+            case 5: return Color.rgb(150,220,255);
+            case 6: return Color.rgb(100,220,90);
         }
         return Color.RED;
+    }
+
+    Enemy getBoss() {
+        for (Enemy e : enemies) if (e.isBoss) return e;
+        return null;
     }
 
     boolean bossAlive() {
@@ -806,19 +985,19 @@ public class GameView extends SurfaceView implements Runnable {
     void useAbility(int idx) {
         if (hero == null || idx < 0 || idx > 2) return;
         Ability a = hero.abilities[idx];
-        if (a.timer > 0) return;
+        if (a == null || a.timer > 0) return;
         a.timer = a.cooldown;
         switch (hero.classId) {
-            case C_WARRIOR: warriorAbility(idx, a); break;
-            case C_MAGE: mageAbility(idx, a); break;
-            case C_HUNTER: hunterAbility(idx, a); break;
-            case C_NECRO: necroAbility(idx, a); break;
+            case C_WARRIOR: useWarriorSkill(a); break;
+            case C_MAGE: useMageSkill(a); break;
+            case C_HUNTER: useHunterSkill(a); break;
+            case C_NECRO: useNecroSkill(a); break;
         }
         sound.play("click");
     }
 
-    void warriorAbility(int idx, Ability a) {
-        if (idx == 0) {
+    void useWarriorSkill(Ability a) {
+        if (a.id == 0) {
             float dmg = hero.dmg * 2.5f * (hero.spec == 0 ? 1.5f : 1f);
             for (Enemy e : enemies) {
                 float ex = e.x - hero.x, ey = e.y - hero.y;
@@ -830,7 +1009,7 @@ public class GameView extends SurfaceView implements Runnable {
             }
             explode(hero.x, hero.y, hero.color, 20);
             shake = 0.5f;
-        } else if (idx == 1) {
+        } else if (a.id == 1) {
             float dx = (float) Math.cos(hero.facing);
             float dy = (float) Math.sin(hero.facing);
             float range = 380;
@@ -848,17 +1027,34 @@ public class GameView extends SurfaceView implements Runnable {
                 hero.y = ny;
                 explode(nx, ny, hero.color, 15);
             }
-        } else {
+        } else if (a.id == 2) {
             float heal = hero.maxHp * (hero.spec == 1 ? 0.6f : 0.4f);
             hero.hp = Math.min(hero.maxHp, hero.hp + heal);
             hero.rallyTimer = 3f;
             fnums.add(new FNum(hero.x, hero.y - 40, heal, false, false));
             explode(hero.x, hero.y, Color.GREEN, 20);
+        } else if (a.id == 3) {
+            float dmg = hero.dmg * 2.2f;
+            for (Enemy e : enemies) {
+                float ex = e.x - hero.x, ey = e.y - hero.y;
+                if (ex * ex + ey * ey < 230 * 230) {
+                    e.hp -= dmg;
+                    e.flash = 0.15f;
+                    e.slowTimer = 2f;
+                    fnums.add(new FNum(e.x, e.y - 20, dmg, false, false));
+                }
+            }
+            explode(hero.x, hero.y, Color.rgb(200,120,60), 30);
+            shake = 0.6f;
+        } else {
+            hero.ironTimer = 5f;
+            explode(hero.x, hero.y, Color.rgb(180,200,220), 20);
+            fnums.add(new FNum(hero.x, hero.y - 40, "IRON SKIN", false, false, true));
         }
     }
 
-    void mageAbility(int idx, Ability a) {
-        if (idx == 0) {
+    void useMageSkill(Ability a) {
+        if (a.id == 0) {
             Enemy t = nearestEnemy(hero.x, hero.y);
             float tx = t != null ? t.x : hero.tx;
             float ty = t != null ? t.y : hero.ty;
@@ -867,7 +1063,7 @@ public class GameView extends SurfaceView implements Runnable {
             float dmg = hero.dmg * (hero.spec == 0 ? 4f : 3f);
             projs.add(new Proj(hero.x, hero.y, dx / d * 400, dy / d * 400, dmg, ORANGE, false, false));
             explode(hero.x, hero.y, ORANGE, 10);
-        } else if (idx == 1) {
+        } else if (a.id == 1) {
             float dmg = hero.dmg * 1.5f;
             float radius = hero.spec == 1 ? 280 : 200;
             for (Enemy e : enemies) {
@@ -880,7 +1076,7 @@ public class GameView extends SurfaceView implements Runnable {
                 }
             }
             explode(hero.x, hero.y, Color.CYAN, 25);
-        } else {
+        } else if (a.id == 2) {
             float nx = clamp(hero.x + (float) Math.cos(hero.facing) * 300, 40, WORLD_W - 40);
             float ny = clamp(hero.y + (float) Math.sin(hero.facing) * 300, 40, WORLD_H - 40);
             if (isWalkable(nx, ny)) {
@@ -888,11 +1084,63 @@ public class GameView extends SurfaceView implements Runnable {
                 hero.y = ny;
             }
             explode(hero.x, hero.y, hero.color, 15);
+        } else if (a.id == 3) {
+            Enemy t = nearestEnemy(hero.x, hero.y);
+            float tx = t != null ? t.x : hero.x + (float) Math.cos(hero.facing) * 180;
+            float ty = t != null ? t.y : hero.y + (float) Math.sin(hero.facing) * 180;
+            float dmg = hero.dmg * 3.5f;
+            for (Enemy e : enemies) {
+                float ex = e.x - tx, ey = e.y - ty;
+                if (ex * ex + ey * ey < 200 * 200) {
+                    e.hp -= dmg;
+                    e.flash = 0.15f;
+                    fnums.add(new FNum(e.x, e.y - 20, dmg, false, false));
+                }
+            }
+            Pool pl = new Pool();
+            pl.x = tx;
+            pl.y = ty;
+            pl.r = 40;
+            pl.maxR = 140;
+            pl.dmg = hero.dmg * 0.6f;
+            pl.life = 3f;
+            pl.hitCd = 0.5f;
+            pl.color = ORANGE;
+            pools.add(pl);
+            explode(tx, ty, ORANGE, 40);
+            shake = 0.6f;
+        } else {
+            Enemy target = nearestEnemy(hero.x, hero.y);
+            float prevX = hero.x, prevY = hero.y;
+            int chains = 0;
+            while (target != null && chains < 4) {
+                float dmg = hero.dmg * 1.8f;
+                target.hp -= dmg;
+                target.flash = 0.15f;
+                fnums.add(new FNum(target.x, target.y - 20, dmg, false, false));
+                explode(target.x, target.y, Color.CYAN, 10);
+                explode((target.x + prevX) / 2f, (target.y + prevY) / 2f, Color.CYAN, 6);
+                prevX = target.x;
+                prevY = target.y;
+                Enemy next = null;
+                float best = 260 * 260;
+                for (Enemy e : enemies) {
+                    if (e == target) continue;
+                    float ex = e.x - target.x, ey = e.y - target.y;
+                    float dd = ex * ex + ey * ey;
+                    if (dd < best) {
+                        best = dd;
+                        next = e;
+                    }
+                }
+                target = next;
+                chains++;
+            }
         }
     }
 
-    void hunterAbility(int idx, Ability a) {
-        if (idx == 0) {
+    void useHunterSkill(Ability a) {
+        if (a.id == 0) {
             int arrows = hero.spec == 0 ? 6 : 5;
             Enemy t = nearestEnemy(hero.x, hero.y);
             float tx = t != null ? t.x : hero.tx;
@@ -906,7 +1154,7 @@ public class GameView extends SurfaceView implements Runnable {
                         (float) Math.sin(ang) * 550,
                         dmg, hero.color, false, false));
             }
-        } else if (idx == 1) {
+        } else if (a.id == 1) {
             Pool pl = new Pool();
             pl.x = hero.x + (float) Math.cos(hero.facing) * 80;
             pl.y = hero.y + (float) Math.sin(hero.facing) * 80;
@@ -917,14 +1165,38 @@ public class GameView extends SurfaceView implements Runnable {
             pl.hitCd = 1f;
             pl.isTrap = true;
             pools.add(pl);
-        } else {
+        } else if (a.id == 2) {
             hero.evadeTimer = hero.spec == 2 ? 4f : 3f;
             explode(hero.x, hero.y, Color.WHITE, 15);
+        } else if (a.id == 3) {
+            Enemy t = nearestEnemy(hero.x, hero.y);
+            float tx = t != null ? t.x : hero.x + (float) Math.cos(hero.facing) * 180;
+            float ty = t != null ? t.y : hero.y + (float) Math.sin(hero.facing) * 180;
+            float dmg = hero.dmg * 2.2f;
+            for (Enemy e : enemies) {
+                float ex = e.x - tx, ey = e.y - ty;
+                if (ex * ex + ey * ey < 180 * 180) {
+                    e.hp -= dmg;
+                    e.flash = 0.15f;
+                    fnums.add(new FNum(e.x, e.y - 20, dmg, false, false));
+                }
+            }
+            explode(tx, ty, Color.rgb(140,220,120), 30);
+            shake = 0.4f;
+        } else {
+            Enemy t = nearestEnemy(hero.x, hero.y);
+            float tx = t != null ? t.x : hero.tx;
+            float ty = t != null ? t.y : hero.ty;
+            float dx = tx - hero.x, dy = ty - hero.y;
+            float d = (float) Math.sqrt(dx * dx + dy * dy) + 0.01f;
+            Proj pr = new Proj(hero.x, hero.y, dx / d * 560, dy / d * 560, hero.dmg * 2.5f, ORANGE, false, false);
+            pr.aoeRadius = 150;
+            projs.add(pr);
         }
     }
 
-    void necroAbility(int idx, Ability a) {
-        if (idx == 0) {
+    void useNecroSkill(Ability a) {
+        if (a.id == 0) {
             int count = hero.spec == 0 ? 2 : 1;
             for (int i = 0; i < count; i++) {
                 Companion c = new Companion();
@@ -942,7 +1214,7 @@ public class GameView extends SurfaceView implements Runnable {
                 c.heal = 0;
                 companions.add(c);
             }
-        } else if (idx == 1) {
+        } else if (a.id == 1) {
             Enemy t = nearestEnemy(hero.x, hero.y);
             float tx = t != null ? t.x : hero.tx;
             float ty = t != null ? t.y : hero.ty;
@@ -952,7 +1224,7 @@ public class GameView extends SurfaceView implements Runnable {
             Proj pr = new Proj(hero.x, hero.y, dx / d * 500, dy / d * 500, dmg, Color.WHITE, false, false);
             pr.pierce = true;
             projs.add(pr);
-        } else {
+        } else if (a.id == 2) {
             float radius = 200;
             float totalDmg = 0;
             for (Enemy e : enemies) {
@@ -969,7 +1241,67 @@ public class GameView extends SurfaceView implements Runnable {
             hero.hp = Math.min(hero.maxHp, hero.hp + heal);
             if (heal > 0) fnums.add(new FNum(hero.x, hero.y - 40, heal, false, false));
             explode(hero.x, hero.y, Color.RED, 20);
+        } else if (a.id == 3) {
+            Enemy t = nearestEnemy(hero.x, hero.y);
+            float tx = t != null ? t.x : hero.x + (float) Math.cos(hero.facing) * 120;
+            float ty = t != null ? t.y : hero.y + (float) Math.sin(hero.facing) * 120;
+            float dmg = hero.dmg * 2.6f;
+            for (Enemy e : enemies) {
+                float ex = e.x - tx, ey = e.y - ty;
+                if (ex * ex + ey * ey < 200 * 200) {
+                    e.hp -= dmg;
+                    e.flash = 0.15f;
+                    fnums.add(new FNum(e.x, e.y - 20, dmg, false, false));
+                }
+            }
+            explode(tx, ty, Color.rgb(180,80,120), 35);
+            shake = 0.45f;
+        } else {
+            hero.ironTimer = 6f;
+            hero.rallyTimer = 4f;
+            explode(hero.x, hero.y, Color.rgb(200,200,240), 25);
+            fnums.add(new FNum(hero.x, hero.y - 40, "BONE ARMOR", false, false, true));
         }
+    }
+
+    void openSkills() {
+        if (hero == null) return;
+        skillSelection.clear();
+        for (int i = 0; i < 3; i++) {
+            int id = hero.selectedSkills[i];
+            if (!skillSelection.contains(id)) skillSelection.add(id);
+        }
+        List<SkillDef> pool = classSkillDefs.get(hero.classId);
+        for (SkillDef d : pool) {
+            if (skillSelection.size() >= 3) break;
+            if (!skillSelection.contains(d.id)) skillSelection.add(d.id);
+        }
+        scene = SCENE_SKILLS;
+        sound.play("click");
+    }
+
+    void toggleSkill(int id) {
+        Integer boxed = id;
+        if (skillSelection.contains(boxed)) {
+            skillSelection.remove(boxed);
+        } else if (skillSelection.size() < 3) {
+            skillSelection.add(boxed);
+        }
+    }
+
+    void confirmSkills() {
+        if (hero == null) return;
+        List<SkillDef> pool = classSkillDefs.get(hero.classId);
+        for (SkillDef d : pool) {
+            if (skillSelection.size() >= 3) break;
+            if (!skillSelection.contains(d.id)) skillSelection.add(d.id);
+        }
+        while (skillSelection.size() < 3) skillSelection.add(pool.get(0).id);
+        for (int i = 0; i < 3; i++) hero.selectedSkills[i] = skillSelection.get(i);
+        buildHeroAbilities(hero);
+        scene = SCENE_CITY;
+        saveGame();
+        sound.play("coin");
     }
 
     void buyTalent(int idx) {
@@ -998,6 +1330,10 @@ public class GameView extends SurfaceView implements Runnable {
         hero.y = H * 0.5f;
         hero.tx = hero.x;
         hero.ty = hero.y;
+        hero.selectedSkills[0] = 0;
+        hero.selectedSkills[1] = 1;
+        hero.selectedSkills[2] = 2;
+        buildHeroAbilities(hero);
         gold = 200;
         bag.clear();
         companions.clear();
@@ -1062,11 +1398,11 @@ public class GameView extends SurfaceView implements Runnable {
 
     void generateDungeon() {
         int gridSize = 3 + dungeonTier / 2;
-        int roomCount = 5 + dungeonTier;
-        for (int attempt = 0; attempt < 80 && rooms.size() < roomCount; attempt++) {
+        int roomCount = 6 + dungeonTier;
+        for (int attempt = 0; attempt < 120 && rooms.size() < roomCount; attempt++) {
             Room r = new Room();
             int gx = rng.nextInt(gridSize), gy = rng.nextInt(gridSize);
-            float size = 420 + rng.nextInt(160);
+            float size = 420 + rng.nextInt(180);
             r.x = gx * 700 + 100;
             r.y = gy * 700 + 100;
             r.w = size;
@@ -1088,16 +1424,24 @@ public class GameView extends SurfaceView implements Runnable {
             Room a = rooms.get(i);
             int bestJ = -1;
             float bestD = Float.MAX_VALUE;
+            int secondJ = -1;
+            float secondD = Float.MAX_VALUE;
             for (int j = 0; j < rooms.size(); j++) {
                 if (i == j) continue;
                 Room b = rooms.get(j);
                 float d = (a.cx - b.cx) * (a.cx - b.cx) + (a.cy - b.cy) * (a.cy - b.cy);
                 if (d < bestD) {
+                    secondD = bestD;
+                    secondJ = bestJ;
                     bestD = d;
                     bestJ = j;
+                } else if (d < secondD) {
+                    secondD = d;
+                    secondJ = j;
                 }
             }
             if (bestJ != -1) connectRooms(a, rooms.get(bestJ));
+            if (secondJ != -1 && secondD < 850 * 850) connectRooms(a, rooms.get(secondJ));
         }
     }
 
@@ -1122,11 +1466,20 @@ public class GameView extends SurfaceView implements Runnable {
         layoutW = W;
         layoutH = H;
         cityInteractables.clear();
-        addCity(0, W * 0.22f, 360, 95, 0);
-        addCity(1, W * 0.78f, 360, 95, 0);
-        addCity(2, W * 0.22f, H * 0.55f, 95, 0);
-        for (int i = 0; i < 5; i++) {
-            addCity(3, W * 0.14f + i * (W * 0.18f), H * 0.80f, 62, i);
+        addCity(0, W * 0.22f, H * 0.28f, 95, 0);
+        addCity(1, W * 0.78f, H * 0.28f, 95, 0);
+        addCity(2, W * 0.50f, H * 0.40f, 95, 0);
+
+        int total = portals.size();
+        int row1 = Math.min(4, total);
+        for (int i = 0; i < row1; i++) {
+            float x = W * 0.14f + i * (W * 0.72f / Math.max(1, row1 - 1));
+            addCity(3, x, H * 0.62f, 60, i);
+        }
+        int row2 = total - row1;
+        for (int i = 0; i < row2; i++) {
+            float x = (i == 0) ? W * 0.27f : (i == 1 ? W * 0.50f : W * 0.73f);
+            addCity(3, x, H * 0.78f, 60, row1 + i);
         }
     }
 
@@ -1207,6 +1560,7 @@ public class GameView extends SurfaceView implements Runnable {
             case SCENE_JEWELER: drawJeweler(c); break;
             case SCENE_TAVERN: drawTavern(c); break;
             case SCENE_DEAD: drawDead(c); break;
+            case SCENE_SKILLS: drawSkillsMenu(c); break;
         }
         c.restore();
     }
@@ -1216,6 +1570,15 @@ public class GameView extends SurfaceView implements Runnable {
         bg.setShader(new RadialGradient(W / 2f, H / 2f, H * 0.8f,
                 Color.rgb(50, 30, 80), Color.rgb(8, 4, 16), Shader.TileMode.CLAMP));
         c.drawRect(0, 0, W, H, bg);
+
+        for (int i = 0; i < 60; i++) {
+            float sx = (i * 97.7f) % W;
+            float sy = (i * 53.3f) % H;
+            p.setColor(Color.WHITE);
+            p.setAlpha((int) (40 + 60 * Math.sin(time + i)));
+            c.drawCircle(sx, sy, 1.5f, p);
+        }
+        p.setAlpha(255);
 
         tp.setTextSize(H * 0.09f);
         tp.setColor(Color.rgb(255, 210, 110));
@@ -1315,7 +1678,7 @@ public class GameView extends SurfaceView implements Runnable {
             float sx = (i * 137.5f) % W;
             float sy = (i * 73.3f) % 200;
             p.setColor(Color.WHITE);
-            p.setAlpha((int) (80 + 100 * (float) Math.sin(time * 2 + i)));
+            p.setAlpha((int) (80 + 100 * Math.sin(time * 2 + i)));
             c.drawCircle(sx, sy, 1.5f, p);
         }
         p.setAlpha(255);
@@ -1329,23 +1692,29 @@ public class GameView extends SurfaceView implements Runnable {
 
         drawHero(c);
 
-        p.setColor(Color.argb(190, 0, 0, 0));
-        c.drawRect(0, 0, W, 200, p);
-        p.setColor(Color.argb(200, 255, 200, 100));
-        c.drawRect(0, 196, W, 200, p);
+        Paint vg = new Paint();
+        vg.setShader(new RadialGradient(W / 2f, H / 2f, H * 0.8f,
+                Color.TRANSPARENT, Color.argb(120, 0, 0, 0), Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, W, H, vg);
 
-        tp.setTextSize(38);
+        p.setColor(Color.argb(200, 0, 0, 0));
+        c.drawRect(0, 0, W, 205, p);
+        p.setColor(Color.argb(200, 255, 200, 100));
+        c.drawRect(0, 201, W, 205, p);
+
+        tp.setTextSize(36);
         tp.setColor(Color.rgb(255, 210, 110));
         tp.setFakeBoldText(true);
-        c.drawText("THE CITY", W / 2f, 54, tp);
+        c.drawText("THE CITY", W / 2f, 50, tp);
 
-        tp.setTextSize(26);
+        tp.setTextSize(24);
         tp.setColor(Color.rgb(255, 220, 100));
         tp.setFakeBoldText(false);
         c.drawText("Gold " + gold + "  ·  Lv " + hero.level + "  ·  Kills " + kills, W / 2f, 96, tp);
 
-        drawCircleButton(c, W * 0.14f, 152, 40, "INV", Color.rgb(120, 90, 180));
-        drawCircleButton(c, W * 0.86f, 152, 40, "TAL", Color.rgb(150, 100, 200));
+        drawCircleButton(c, W * 0.14f, 160, 36, "INV", Color.rgb(120, 90, 180));
+        drawCircleButton(c, W * 0.50f, 160, 36, "SKL", Color.rgb(90, 150, 200));
+        drawCircleButton(c, W * 0.86f, 160, 36, "TAL", Color.rgb(150, 100, 200));
 
         drawJoystick(c);
     }
@@ -1389,10 +1758,10 @@ public class GameView extends SurfaceView implements Runnable {
         p.setColor(Color.rgb(255, 240, 180));
         c.drawCircle(x, y - 50, 7 + flick * 0.5f, p);
 
-        tp.setTextSize(26);
+        tp.setTextSize(24);
         tp.setColor(Color.rgb(255, 200, 120));
         tp.setFakeBoldText(true);
-        c.drawText("SMITH", x, y + 82, tp);
+        c.drawText("SMITH", x, y + 80, tp);
     }
 
     void drawJewelerBuilding(Canvas c, float x, float y) {
@@ -1424,10 +1793,10 @@ public class GameView extends SurfaceView implements Runnable {
         p.setColor(Color.rgb(255, 220, 100));
         c.drawCircle(x, y + 8, 7, p);
 
-        tp.setTextSize(26);
+        tp.setTextSize(24);
         tp.setColor(Color.rgb(150, 200, 255));
         tp.setFakeBoldText(true);
-        c.drawText("JEWELER", x, y + 82, tp);
+        c.drawText("JEWELER", x, y + 80, tp);
     }
 
     void drawTavernBuilding(Canvas c, float x, float y) {
@@ -1454,46 +1823,46 @@ public class GameView extends SurfaceView implements Runnable {
         c.drawCircle(x + 2, y - 42, 12, p);
         c.drawCircle(x - 36, y - 36, 10, p);
 
-        tp.setTextSize(26);
+        tp.setTextSize(24);
         tp.setColor(Color.rgb(255, 200, 120));
         tp.setFakeBoldText(true);
-        c.drawText("TAVERN", x, y + 82, tp);
+        c.drawText("TAVERN", x, y + 80, tp);
     }
 
     void drawPortal(Canvas c, float x, float y, Portal po) {
         p.setColor(po.color);
         p.setAlpha(70);
         p.setMaskFilter(new BlurMaskFilter(30, BlurMaskFilter.Blur.NORMAL));
-        c.drawCircle(x, y, 55, p);
+        c.drawCircle(x, y, 50, p);
         p.setMaskFilter(null);
         p.setAlpha(255);
 
-        p.setShader(new RadialGradient(x, y, 45, po.color, Color.BLACK, Shader.TileMode.CLAMP));
-        c.drawCircle(x, y, 45, p);
+        p.setShader(new RadialGradient(x, y, 40, po.color, Color.BLACK, Shader.TileMode.CLAMP));
+        c.drawCircle(x, y, 40, p);
         p.setShader(null);
 
         p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(4);
+        p.setStrokeWidth(3);
         p.setColor(Color.WHITE);
-        c.drawCircle(x, y, 48, p);
+        c.drawCircle(x, y, 43, p);
         p.setStyle(Paint.Style.FILL);
 
         for (int i = 0; i < 4; i++) {
             float a = time * 2 + i * 1.57f;
             p.setColor(Color.WHITE);
             p.setAlpha(200);
-            c.drawCircle(x + (float) Math.cos(a) * 25, y + (float) Math.sin(a) * 25, 3, p);
+            c.drawCircle(x + (float) Math.cos(a) * 22, y + (float) Math.sin(a) * 22, 2.5f, p);
         }
         p.setAlpha(255);
 
-        tp.setTextSize(22);
+        tp.setTextSize(18);
         tp.setColor(Color.WHITE);
         tp.setFakeBoldText(true);
-        c.drawText(po.name, x, y + 72, tp);
-        tp.setTextSize(16);
+        c.drawText(po.name, x, y + 64, tp);
+        tp.setTextSize(14);
         tp.setColor(Color.LTGRAY);
         tp.setFakeBoldText(false);
-        c.drawText("Tier " + po.tier, x, y + 94, tp);
+        c.drawText("Tier " + po.tier, x, y + 84, tp);
     }
 
     void drawDungeon(Canvas c) {
@@ -1524,13 +1893,13 @@ public class GameView extends SurfaceView implements Runnable {
                 p.setAlpha(100);
                 c.drawCircle(pl.x, pl.y, pl.r * 0.6f, p);
             } else {
-                p.setColor(Color.rgb(255, 80, 20));
+                p.setColor(pl.color);
                 p.setAlpha(150);
                 p.setMaskFilter(new BlurMaskFilter(15, BlurMaskFilter.Blur.NORMAL));
                 c.drawCircle(pl.x, pl.y, pl.r, p);
                 p.setMaskFilter(null);
-                p.setColor(Color.YELLOW);
-                p.setAlpha(180);
+                p.setColor(Color.WHITE);
+                p.setAlpha(90);
                 c.drawCircle(pl.x, pl.y, pl.r * 0.7f, p);
             }
             p.setAlpha(255);
@@ -1542,14 +1911,20 @@ public class GameView extends SurfaceView implements Runnable {
         drawHero(c);
 
         for (Proj pr : projs) {
+            float tailX = pr.x - pr.vx * 0.025f;
+            float tailY = pr.y - pr.vy * 0.025f;
             p.setColor(pr.color);
-            p.setAlpha(150);
+            p.setAlpha(180);
+            p.setStrokeWidth(8);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            c.drawLine(tailX, tailY, pr.x, pr.y, p);
+            p.setStrokeCap(Paint.Cap.BUTT);
             p.setMaskFilter(new BlurMaskFilter(10, BlurMaskFilter.Blur.NORMAL));
-            c.drawCircle(pr.x, pr.y, 14, p);
+            c.drawCircle(pr.x, pr.y, 12, p);
             p.setMaskFilter(null);
             p.setColor(Color.WHITE);
             p.setAlpha(255);
-            c.drawCircle(pr.x, pr.y, 5, p);
+            c.drawCircle(pr.x, pr.y, 4, p);
         }
 
         for (Part pa : parts) {
@@ -1561,7 +1936,7 @@ public class GameView extends SurfaceView implements Runnable {
         p.setAlpha(255);
 
         for (FNum f : fnums) {
-            tp.setTextSize(f.big ? 50 : 30);
+            tp.setTextSize(f.big ? 48 : 30);
             tp.setColor(f.color);
             tp.setFakeBoldText(true);
             float alpha = Math.min(1, f.life * 2);
@@ -1571,29 +1946,172 @@ public class GameView extends SurfaceView implements Runnable {
         }
         c.restore();
 
+        Paint vg = new Paint();
+        vg.setShader(new RadialGradient(W / 2f, H / 2f, H * 0.7f,
+                Color.TRANSPARENT, Color.argb(160, 0, 0, 0), Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, W, H, vg);
+
+        drawMinimap(c);
+        drawBossHud(c);
         drawHud(c);
         drawAbilityBar(c);
         drawJoystick(c);
     }
 
+    void drawMinimap(Canvas c) {
+        if (rooms.isEmpty()) return;
+        float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE;
+        float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+        for (Room r : rooms) {
+            minX = Math.min(minX, r.x);
+            minY = Math.min(minY, r.y);
+            maxX = Math.max(maxX, r.x + r.w);
+            maxY = Math.max(maxY, r.y + r.h);
+        }
+        for (Corridor co : corridors) {
+            minX = Math.min(minX, co.x);
+            minY = Math.min(minY, co.y);
+            maxX = Math.max(maxX, co.x + co.w);
+            maxY = Math.max(maxY, co.y + co.h);
+        }
+        if (maxX <= minX || maxY <= minY) return;
+
+        float boxW = Math.min(190, W * 0.2f);
+        float boxH = boxW;
+        float bx = W - boxW - 15;
+        float by = 180;
+
+        p.setColor(Color.argb(150, 0, 0, 0));
+        c.drawRoundRect(new RectF(bx, by, bx + boxW, by + boxH), 10, 10, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(2);
+        p.setColor(Color.argb(140, 180, 160, 220));
+        c.drawRoundRect(new RectF(bx, by, bx + boxW, by + boxH), 10, 10, p);
+        p.setStyle(Paint.Style.FILL);
+
+        float sc = Math.min((boxW - 16) / (maxX - minX), (boxH - 16) / (maxY - minY));
+        float ox = bx + (boxW - (maxX - minX) * sc) / 2f;
+        float oy = by + (boxH - (maxY - minY) * sc) / 2f;
+
+        p.setColor(Color.argb(140, 120, 100, 170));
+        for (Corridor co : corridors) {
+            c.drawRect(ox + (co.x - minX) * sc, oy + (co.y - minY) * sc,
+                    ox + (co.x + co.w - minX) * sc, oy + (co.y + co.h - minY) * sc, p);
+        }
+        p.setColor(Color.argb(190, 150, 130, 200));
+        for (Room r : rooms) {
+            c.drawRect(ox + (r.x - minX) * sc, oy + (r.y - minY) * sc,
+                    ox + (r.x + r.w - minX) * sc, oy + (r.y + r.h - minY) * sc, p);
+        }
+
+        p.setColor(Color.YELLOW);
+        for (Drop d : drops) {
+            c.drawCircle(ox + (d.x - minX) * sc, oy + (d.y - minY) * sc, 2, p);
+        }
+        p.setColor(Color.RED);
+        for (Enemy e : enemies) {
+            if (e.isBoss) c.drawCircle(ox + (e.x - minX) * sc, oy + (e.y - minY) * sc, 4, p);
+        }
+        if (hero != null) {
+            p.setColor(Color.GREEN);
+            c.drawCircle(ox + (hero.x - minX) * sc, oy + (hero.y - minY) * sc, 4, p);
+        }
+    }
+
+    void drawBossHud(Canvas c) {
+        Enemy boss = getBoss();
+        if (boss == null) return;
+        float bw = W * 0.6f;
+        float bx = (W - bw) / 2f;
+        float by = 180;
+        float bh = 18;
+        p.setColor(Color.argb(200, 20, 0, 0));
+        c.drawRoundRect(new RectF(bx, by, bx + bw, by + bh), 8, 8, p);
+        p.setColor(boss.color);
+        float pct = Math.max(0, Math.min(1, boss.hp / boss.maxHp));
+        c.drawRoundRect(new RectF(bx, by, bx + bw * pct, by + bh), 8, 8, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(2);
+        p.setColor(Color.WHITE);
+        c.drawRoundRect(new RectF(bx, by, bx + bw, by + bh), 8, 8, p);
+        p.setStyle(Paint.Style.FILL);
+        tp.setTextSize(22);
+        tp.setColor(Color.WHITE);
+        tp.setFakeBoldText(true);
+        c.drawText("BOSS", W / 2f, by - 6, tp);
+    }
+
     void drawRoom(Canvas c, Room r, int index) {
+        int floorIn, floorOut, wallCol;
+        switch (Math.min(7, dungeonTier)) {
+            case 1:
+                floorIn = Color.rgb(58, 66, 84); floorOut = Color.rgb(26, 30, 42);
+                wallCol = Color.rgb(90, 100, 130); break;
+            case 2:
+                floorIn = Color.rgb(78, 68, 48); floorOut = Color.rgb(34, 28, 18);
+                wallCol = Color.rgb(130, 110, 80); break;
+            case 3:
+                floorIn = Color.rgb(74, 52, 38); floorOut = Color.rgb(32, 22, 16);
+                wallCol = Color.rgb(140, 100, 70); break;
+            case 4:
+                floorIn = Color.rgb(58, 44, 86); floorOut = Color.rgb(26, 18, 40);
+                wallCol = Color.rgb(120, 90, 170); break;
+            case 5:
+                floorIn = Color.rgb(92, 38, 34); floorOut = Color.rgb(40, 14, 12);
+                wallCol = Color.rgb(180, 80, 70); break;
+            case 6:
+                floorIn = Color.rgb(56, 86, 110); floorOut = Color.rgb(22, 36, 50);
+                wallCol = Color.rgb(120, 170, 210); break;
+            case 7:
+                floorIn = Color.rgb(48, 84, 48); floorOut = Color.rgb(18, 32, 18);
+                wallCol = Color.rgb(100, 160, 100); break;
+            default:
+                floorIn = Color.rgb(58, 48, 78); floorOut = Color.rgb(26, 20, 38);
+                wallCol = Color.rgb(100, 90, 130);
+        }
+
         Paint floor = new Paint(Paint.ANTI_ALIAS_FLAG);
         floor.setShader(new RadialGradient(r.cx, r.cy, r.w * 0.75f,
-                Color.rgb(58, 48, 78), Color.rgb(26, 20, 38), Shader.TileMode.CLAMP));
+                floorIn, floorOut, Shader.TileMode.CLAMP));
         c.drawRect(r.x, r.y, r.x + r.w, r.y + r.h, floor);
 
-        p.setColor(Color.argb(40, 150, 130, 180));
+        p.setColor(Color.argb(35, 255, 255, 255));
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeWidth(1);
         for (float gx = r.x; gx <= r.x + r.w; gx += 60) c.drawLine(gx, r.y, gx, r.y + r.h, p);
         for (float gy = r.y; gy <= r.y + r.h; gy += 60) c.drawLine(r.x, gy, r.x + r.w, gy, p);
         p.setStyle(Paint.Style.FILL);
 
-        Random dr = new Random((long) (r.x * 31 + r.y * 17 + index));
-        for (int i = 0; i < 6; i++) {
-            float px = r.x + 50 + dr.nextFloat() * (r.w - 100);
-            float py = r.y + 50 + dr.nextFloat() * (r.h - 100);
-            float rr = 8 + dr.nextFloat() * 12;
+        Random dr = new Random((long) (r.x * 31 + r.y * 17 + index * 97 + dungeonTier * 13));
+
+        // Carpet in center
+        float cw = r.w * 0.34f, ch = r.h * 0.34f;
+        p.setColor(Color.argb(120, 120, 40, 60));
+        c.drawRoundRect(new RectF(r.cx - cw / 2, r.cy - ch / 2, r.cx + cw / 2, r.cy + ch / 2), 10, 10, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(3);
+        p.setColor(Color.argb(160, 220, 180, 90));
+        c.drawRoundRect(new RectF(r.cx - cw / 2 + 8, r.cy - ch / 2 + 8, r.cx + cw / 2 - 8, r.cy + ch / 2 - 8), 8, 8, p);
+        p.setStyle(Paint.Style.FILL);
+
+        // Cracks
+        p.setColor(Color.argb(70, 0, 0, 0));
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(2);
+        for (int i = 0; i < 4; i++) {
+            float x1 = r.x + 40 + dr.nextFloat() * (r.w - 80);
+            float y1 = r.y + 40 + dr.nextFloat() * (r.h - 80);
+            float x2 = x1 + (dr.nextFloat() - 0.5f) * 120;
+            float y2 = y1 + (dr.nextFloat() - 0.5f) * 120;
+            c.drawLine(x1, y1, x2, y2, p);
+        }
+        p.setStyle(Paint.Style.FILL);
+
+        // Rocks
+        for (int i = 0; i < 5; i++) {
+            float px = r.x + 60 + dr.nextFloat() * (r.w - 120);
+            float py = r.y + 60 + dr.nextFloat() * (r.h - 120);
+            float rr = 8 + dr.nextFloat() * 10;
             p.setColor(Color.argb(90, 0, 0, 0));
             c.drawOval(new RectF(px - rr, py + rr * 0.4f, px + rr, py + rr * 1.2f), p);
             p.setColor(Color.rgb(70 + dr.nextInt(30), 60 + dr.nextInt(25), 85 + dr.nextInt(30)));
@@ -1602,113 +2120,275 @@ public class GameView extends SurfaceView implements Runnable {
             c.drawCircle(px - rr * 0.3f, py - rr * 0.3f, rr * 0.35f, p);
         }
 
+        // Bones/skulls
+        for (int i = 0; i < 3; i++) {
+            float px = r.x + 50 + dr.nextFloat() * (r.w - 100);
+            float py = r.y + 50 + dr.nextFloat() * (r.h - 100);
+            p.setColor(Color.rgb(210, 205, 190));
+            c.drawCircle(px, py, 7, p);
+            p.setColor(Color.BLACK);
+            c.drawCircle(px - 2.5f, py - 1, 1.7f, p);
+            c.drawCircle(px + 2.5f, py - 1, 1.7f, p);
+            p.setColor(Color.rgb(210, 205, 190));
+            p.setStrokeWidth(3);
+            p.setStyle(Paint.Style.STROKE);
+            c.drawLine(px + 10, py + 6, px + 24, py + 12, p);
+            c.drawLine(px + 10, py + 10, px + 22, py + 4, p);
+            p.setStyle(Paint.Style.FILL);
+        }
+
+        // Glowing mushrooms/crystals
+        for (int i = 0; i < 4; i++) {
+            float px = r.x + 45 + dr.nextFloat() * (r.w - 90);
+            float py = r.y + 45 + dr.nextFloat() * (r.h - 90);
+            int mc = dungeonTier >= 6 ? Color.rgb(120,220,255) : (dungeonTier >= 7 ? Color.rgb(120,255,120) : Color.rgb(120,200,255));
+            p.setColor(mc);
+            p.setAlpha(80);
+            p.setMaskFilter(new BlurMaskFilter(12, BlurMaskFilter.Blur.NORMAL));
+            c.drawCircle(px, py, 10, p);
+            p.setMaskFilter(null);
+            p.setAlpha(255);
+            p.setColor(Color.WHITE);
+            c.drawCircle(px, py, 3, p);
+        }
+
+        // Pillars if room large
+        if (r.w > 470 && r.h > 470) {
+            float[] px = {r.x + 40, r.x + r.w - 40};
+            float[] py = {r.y + 40, r.y + r.h - 40};
+            for (float xx : px) {
+                for (float yy : py) {
+                    p.setColor(Color.argb(90, 0, 0, 0));
+                    c.drawOval(new RectF(xx - 22, yy + 14, xx + 22, yy + 34), p);
+                    p.setColor(Color.rgb(90, 80, 110));
+                    c.drawRoundRect(new RectF(xx - 16, yy - 30, xx + 16, yy + 22), 6, 6, p);
+                    p.setColor(Color.rgb(140, 125, 175));
+                    c.drawRoundRect(new RectF(xx - 20, yy - 36, xx + 20, yy - 24), 4, 4, p);
+                    p.setColor(Color.argb(90, 255, 255, 255));
+                    c.drawRect(xx - 10, yy - 26, xx - 4, yy + 16, p);
+                }
+            }
+        }
+
+        // Walls
         p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(10);
-        p.setColor(Color.rgb(70, 55, 95));
+        p.setStrokeWidth(12);
+        p.setColor(darker(wallCol));
         c.drawRect(r.x, r.y, r.x + r.w, r.y + r.h, p);
-        p.setStrokeWidth(3);
-        p.setColor(Color.rgb(140, 115, 180));
+        p.setStrokeWidth(5);
+        p.setColor(wallCol);
         c.drawRect(r.x + 5, r.y + 5, r.x + r.w - 5, r.y + r.h - 5, p);
         p.setStyle(Paint.Style.FILL);
 
-        drawTorch(c, r.cx, r.y + 20);
-        drawTorch(c, r.cx, r.y + r.h - 20);
-        drawTorch(c, r.x + 20, r.cy);
-        drawTorch(c, r.x + r.w - 20, r.cy);
+        // Wall inner shadow
+        Paint sh = new Paint(Paint.ANTI_ALIAS_FLAG);
+        sh.setShader(new LinearGradient(r.x, r.y, r.x, r.y + 40,
+                Color.argb(120, 0, 0, 0), Color.TRANSPARENT, Shader.TileMode.CLAMP));
+        c.drawRect(r.x + 8, r.y + 8, r.x + r.w - 8, r.y + 40, sh);
+        sh.setShader(new LinearGradient(r.x, r.y + r.h, r.x, r.y + r.h - 40,
+                Color.argb(120, 0, 0, 0), Color.TRANSPARENT, Shader.TileMode.CLAMP));
+        c.drawRect(r.x + 8, r.y + r.h - 40, r.x + r.w - 8, r.y + r.h - 8, sh);
+
+        drawTorch(c, r.cx, r.y + 22);
+        drawTorch(c, r.cx, r.y + r.h - 22);
+        drawTorch(c, r.x + 22, r.cy);
+        drawTorch(c, r.x + r.w - 22, r.cy);
     }
 
     void drawTorch(Canvas c, float x, float y) {
-        float flick = (float) Math.sin(time * 8 + x * 0.01f) * 0.15f + 1f;
-        p.setColor(Color.rgb(255, 180, 80));
-        p.setAlpha((int) (55 * flick));
-        p.setMaskFilter(new BlurMaskFilter(28, BlurMaskFilter.Blur.NORMAL));
-        c.drawCircle(x, y, 32, p);
+        float flick = (float) Math.sin(time * 8 + x * 0.01f) * 0.18f + 1f;
+        p.setColor(Color.rgb(255, 170, 70));
+        p.setAlpha((int) (65 * flick));
+        p.setMaskFilter(new BlurMaskFilter(34, BlurMaskFilter.Blur.NORMAL));
+        c.drawCircle(x, y, 38, p);
         p.setMaskFilter(null);
         p.setAlpha(255);
         p.setColor(Color.rgb(255, 220, 100));
         c.drawCircle(x, y, 8 * flick, p);
-        p.setColor(Color.rgb(255, 255, 220));
+        p.setColor(Color.rgb(255, 255, 230));
         c.drawCircle(x, y, 4 * flick, p);
+        p.setColor(Color.rgb(70, 50, 40));
+        c.drawRect(x - 3, y + 6, x + 3, y + 22, p);
     }
 
     int darker(int col) {
-        return Color.rgb((Color.red(col) * 7) / 10,
-                (Color.green(col) * 7) / 10,
-                (Color.blue(col) * 7) / 10);
+        return Color.rgb((Color.red(col) * 65) / 100,
+                (Color.green(col) * 65) / 100,
+                (Color.blue(col) * 65) / 100);
     }
 
     void drawHero(Canvas c) {
         if (hero == null) return;
         p.setColor(hero.color);
-        p.setAlpha(50);
-        p.setMaskFilter(new BlurMaskFilter(30, BlurMaskFilter.Blur.NORMAL));
-        c.drawCircle(hero.x, hero.y, 45, p);
+        p.setAlpha(55);
+        p.setMaskFilter(new BlurMaskFilter(32, BlurMaskFilter.Blur.NORMAL));
+        c.drawCircle(hero.x, hero.y, 48, p);
         p.setMaskFilter(null);
         p.setAlpha(255);
-        boolean moving = Math.abs(joyDx) + Math.abs(joyDy) > 0.1f;
-        drawHeroModel(c, hero.x, hero.y, hero.facing, moving, time * 10, hero);
-        drawBar(c, hero.x - 32, hero.y - 62, 64, 10, hero.hp / hero.maxHp, Color.GREEN);
-    }
 
-    void drawHeroModel(Canvas c, float x, float y, float facing, boolean moving, float bob, Hero h) {
-        p.setColor(Color.argb(90, 0, 0, 0));
-        c.drawOval(new RectF(x - 22, y + 18, x + 22, y + 30), p);
-
-        float legOff = moving ? (float) Math.sin(bob) * 5 : 0;
-        p.setColor(Color.rgb(40, 30, 55));
-        c.drawRoundRect(new RectF(x - 12 + legOff, y + 8, x - 4 + legOff, y + 22), 3, 3, p);
-        c.drawRoundRect(new RectF(x + 4 - legOff, y + 8, x + 12 - legOff, y + 22), 3, 3, p);
-
-        if (h.equip[SLOT_BOOTS] != null) {
-            p.setColor(h.equip[SLOT_BOOTS].rarityColor());
-            c.drawRoundRect(new RectF(x - 14 + legOff, y + 16, x - 4 + legOff, y + 25), 3, 3, p);
-            c.drawRoundRect(new RectF(x + 4 - legOff, y + 16, x + 14 - legOff, y + 25), 3, 3, p);
-        }
-
-        p.setColor(h.color);
-        c.drawRoundRect(new RectF(x - 16, y - 10, x + 16, y + 14), 8, 8, p);
-
-        if (h.equip[SLOT_CHEST] != null) {
-            p.setColor(h.equip[SLOT_CHEST].rarityColor());
-            p.setAlpha(160);
-            c.drawRoundRect(new RectF(x - 13, y - 8, x + 13, y + 10), 6, 6, p);
+        if (hero.ironTimer > 0) {
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(4);
+            p.setColor(Color.rgb(180, 220, 255));
+            p.setAlpha(200);
+            c.drawCircle(hero.x, hero.y, 42 + (float) Math.sin(time * 6) * 3, p);
+            p.setStyle(Paint.Style.FILL);
             p.setAlpha(255);
         }
 
-        p.setColor(darker(h.color));
-        c.drawCircle(x - 18, y - 2, 8, p);
-        c.drawCircle(x + 18, y - 2, 8, p);
+        boolean moving = Math.abs(joyDx) + Math.abs(joyDy) > 0.1f;
+        drawHeroModel(c, hero.x, hero.y, hero.facing, moving, time * 10, hero);
+        drawBar(c, hero.x - 34, hero.y - 66, 68, 10, hero.hp / hero.maxHp, Color.GREEN);
+        if (hero.ironTimer > 0) {
+            drawBar(c, hero.x - 34, hero.y - 78, 68, 5, Math.min(1, hero.ironTimer / 6f), Color.rgb(120, 200, 255));
+        }
+    }
 
-        p.setColor(Color.rgb(230, 200, 170));
-        c.drawCircle(x, y - 16, 11, p);
+    void drawHeroModel(Canvas c, float x, float y, float facing, boolean moving, float bob, Hero h) {
+        p.setColor(Color.argb(95, 0, 0, 0));
+        c.drawOval(new RectF(x - 24, y + 18, x + 24, y + 32), p);
+
+        // Cape behind
+        float sway = moving ? (float) Math.sin(bob) * 4 : 0;
+        Path cape = new Path();
+        cape.moveTo(x - 14, y - 10);
+        cape.quadTo(x - 26 - sway, y + 6, x - 18 - sway, y + 22);
+        cape.lineTo(x + 18 + sway, y + 22);
+        cape.quadTo(x + 26 + sway, y + 6, x + 14, y - 10);
+        cape.close();
+        p.setColor(darker(h.color));
+        p.setAlpha(220);
+        c.drawPath(cape, p);
+        p.setAlpha(255);
+
+        // Legs
+        float legOff = moving ? (float) Math.sin(bob) * 5 : 0;
+        p.setColor(Color.rgb(42, 32, 58));
+        c.drawRoundRect(new RectF(x - 13 + legOff, y + 8, x - 4 + legOff, y + 23), 3, 3, p);
+        c.drawRoundRect(new RectF(x + 4 - legOff, y + 8, x + 13 - legOff, y + 23), 3, 3, p);
+
+        if (h.equip[SLOT_BOOTS] != null) {
+            p.setColor(h.equip[SLOT_BOOTS].rarityColor());
+            c.drawRoundRect(new RectF(x - 15 + legOff, y + 16, x - 4 + legOff, y + 26), 3, 3, p);
+            c.drawRoundRect(new RectF(x + 4 - legOff, y + 16, x + 15 - legOff, y + 26), 3, 3, p);
+        }
+
+        // Torso
+        p.setColor(h.color);
+        c.drawRoundRect(new RectF(x - 17, y - 11, x + 17, y + 15), 9, 9, p);
+        p.setColor(Color.argb(90, 255, 255, 255));
+        c.drawRoundRect(new RectF(x - 12, y - 9, x + 2, y + 4), 6, 6, p);
+        p.setColor(darker(h.color));
+        c.drawRect(x - 16, y + 6, x + 16, y + 9, p);
+
+        if (h.equip[SLOT_CHEST] != null) {
+            p.setColor(h.equip[SLOT_CHEST].rarityColor());
+            p.setAlpha(170);
+            c.drawRoundRect(new RectF(x - 14, y - 9, x + 14, y + 11), 7, 7, p);
+            p.setAlpha(255);
+            p.setColor(Color.argb(100, 255, 255, 255));
+            c.drawRoundRect(new RectF(x - 9, y - 6, x + 2, y + 2), 4, 4, p);
+        }
+
+        // Shoulders
+        p.setColor(darker(h.color));
+        c.drawCircle(x - 19, y - 2, 9, p);
+        c.drawCircle(x + 19, y - 2, 9, p);
+        p.setColor(Color.argb(80, 255, 255, 255));
+        c.drawCircle(x - 21, y - 5, 4, p);
+        c.drawCircle(x + 17, y - 5, 4, p);
+
+        // Head
+        p.setColor(Color.rgb(232, 202, 172));
+        c.drawCircle(x, y - 18, 11.5f, p);
+        p.setColor(Color.argb(70, 0, 0, 0));
+        c.drawCircle(x + 4, y - 15, 7, p);
+        p.setColor(Color.rgb(232, 202, 172));
+        c.drawCircle(x - 4, y - 20, 8, p);
 
         if (h.equip[SLOT_HELM] != null) {
             p.setColor(h.equip[SLOT_HELM].rarityColor());
-            c.drawArc(new RectF(x - 13, y - 28, x + 13, y - 6), 180, 180, true, p);
+            c.drawArc(new RectF(x - 14, y - 30, x + 14, y - 7), 180, 180, true, p);
+            p.setColor(Color.argb(110, 255, 255, 255));
+            c.drawArc(new RectF(x - 10, y - 27, x + 6, y - 13), 180, 90, false, p);
         }
 
-        float ex = (float) Math.cos(facing) * 4;
-        float ey = (float) Math.sin(facing) * 3;
+        // Eyes
+        float ex = (float) Math.cos(facing) * 4.5f;
+        float ey = (float) Math.sin(facing) * 3.5f;
         p.setColor(Color.BLACK);
-        c.drawCircle(x - 4 + ex, y - 16 + ey, 2, p);
-        c.drawCircle(x + 4 + ex, y - 16 + ey, 2, p);
+        c.drawCircle(x - 4 + ex, y - 18 + ey, 2, p);
+        c.drawCircle(x + 4 + ex, y - 18 + ey, 2, p);
+        p.setColor(Color.WHITE);
+        c.drawCircle(x - 4 + ex + 0.7f, y - 18 + ey - 0.7f, 0.8f, p);
+        c.drawCircle(x + 4 + ex + 0.7f, y - 18 + ey - 0.7f, 0.8f, p);
 
-        int wcol = h.equip[SLOT_WEAPON] != null ? h.equip[SLOT_WEAPON].rarityColor() : Color.rgb(180, 180, 200);
-        p.setColor(wcol);
-        p.setStrokeWidth(5);
-        p.setStrokeCap(Paint.Cap.ROUND);
-        float wx = x + 14 + (float) Math.cos(facing) * 24;
-        float wy = y + (float) Math.sin(facing) * 24;
-        c.drawLine(x + 14, y, wx, wy, p);
-        p.setStrokeCap(Paint.Cap.BUTT);
+        // Weapon by class
+        int wcol = h.equip[SLOT_WEAPON] != null ? h.equip[SLOT_WEAPON].rarityColor() : Color.rgb(190, 190, 210);
+        float hx = x + 16, hy = y + 2;
+        if (h.classId == C_WARRIOR) {
+            float wx = hx + (float) Math.cos(facing) * 34;
+            float wy = hy + (float) Math.sin(facing) * 34;
+            p.setColor(wcol);
+            p.setStrokeWidth(6);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            c.drawLine(hx, hy, wx, wy, p);
+            p.setStrokeWidth(3);
+            float px = -(float) Math.sin(facing) * 10;
+            float py = (float) Math.cos(facing) * 10;
+            c.drawLine(hx + px, hy + py, hx - px, hy - py, p);
+            p.setStrokeCap(Paint.Cap.BUTT);
+        } else if (h.classId == C_MAGE) {
+            float wx = hx + (float) Math.cos(facing) * 38;
+            float wy = hy + (float) Math.sin(facing) * 38;
+            p.setColor(Color.rgb(120, 90, 60));
+            p.setStrokeWidth(4);
+            c.drawLine(hx, hy, wx, wy, p);
+            p.setColor(wcol);
+            p.setAlpha(150);
+            p.setMaskFilter(new BlurMaskFilter(10, BlurMaskFilter.Blur.NORMAL));
+            c.drawCircle(wx, wy, 10, p);
+            p.setMaskFilter(null);
+            p.setAlpha(255);
+            p.setColor(Color.WHITE);
+            c.drawCircle(wx, wy, 4, p);
+        } else if (h.classId == C_HUNTER) {
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(4);
+            p.setColor(Color.rgb(150, 110, 70));
+            RectF bowR = new RectF(hx - 12 + (float) Math.cos(facing) * 16,
+                    hy - 12 + (float) Math.sin(facing) * 16,
+                    hx + 12 + (float) Math.cos(facing) * 16,
+                    hy + 12 + (float) Math.sin(facing) * 16);
+            c.drawArc(bowR, (float) Math.toDegrees(facing) - 70, 140, false, p);
+            p.setColor(wcol);
+            p.setStrokeWidth(2);
+            c.drawLine(hx + (float) Math.cos(facing) * 26, hy + (float) Math.sin(facing) * 26,
+                    hx + (float) Math.cos(facing) * 10, hy + (float) Math.sin(facing) * 10, p);
+            p.setStyle(Paint.Style.FILL);
+        } else {
+            float wx = hx + (float) Math.cos(facing) * 36;
+            float wy = hy + (float) Math.sin(facing) * 36;
+            p.setColor(Color.rgb(60, 40, 80));
+            p.setStrokeWidth(4);
+            c.drawLine(hx, hy, wx, wy, p);
+            p.setColor(wcol);
+            p.setAlpha(150);
+            p.setMaskFilter(new BlurMaskFilter(9, BlurMaskFilter.Blur.NORMAL));
+            c.drawCircle(wx, wy, 8, p);
+            p.setMaskFilter(null);
+            p.setAlpha(255);
+            p.setColor(Color.rgb(220, 200, 240));
+            c.drawCircle(wx, wy, 4, p);
+        }
 
         if (h.equip[SLOT_RING] != null) {
             p.setColor(h.equip[SLOT_RING].rarityColor());
-            c.drawCircle(x + 20, y + 4, 3, p);
+            c.drawCircle(x + 21, y + 6, 3, p);
         }
         if (h.equip[SLOT_AMULET] != null) {
             p.setColor(h.equip[SLOT_AMULET].rarityColor());
-            c.drawCircle(x, y + 4, 3, p);
+            c.drawCircle(x, y + 4, 3.5f, p);
         }
     }
 
@@ -1716,15 +2396,15 @@ public class GameView extends SurfaceView implements Runnable {
         if (e.isBoss) {
             p.setColor(e.color);
             p.setAlpha(80);
-            p.setMaskFilter(new BlurMaskFilter(38, BlurMaskFilter.Blur.NORMAL));
-            c.drawCircle(e.x, e.y, e.r + 28, p);
+            p.setMaskFilter(new BlurMaskFilter(40, BlurMaskFilter.Blur.NORMAL));
+            c.drawCircle(e.x, e.y, e.r + 30, p);
             p.setMaskFilter(null);
             p.setAlpha(255);
         }
         if (e.slowTimer > 0) {
             p.setColor(Color.CYAN);
             p.setAlpha(90);
-            c.drawCircle(e.x, e.y, e.r + 6, p);
+            c.drawCircle(e.x, e.y, e.r + 8, p);
             p.setAlpha(255);
         }
         drawEnemyModel(c, e);
@@ -1758,7 +2438,7 @@ public class GameView extends SurfaceView implements Runnable {
 
     void drawEnemyModel(Canvas c, Enemy e) {
         float x = e.x, y = e.y, r = e.r;
-        p.setColor(Color.argb(80, 0, 0, 0));
+        p.setColor(Color.argb(85, 0, 0, 0));
         c.drawOval(new RectF(x - r * 0.8f, y + r * 0.5f, x + r * 0.8f, y + r * 0.95f), p);
         switch (e.type) {
             case 0: drawSlime(c, x, y, r, e); break;
@@ -1769,20 +2449,26 @@ public class GameView extends SurfaceView implements Runnable {
             case 5: drawDemon(c, x, y, r, e); break;
             case 6: drawCultist(c, x, y, r, e); break;
             case 7: drawGolem(c, x, y, r, e); break;
+            case 8: drawSpider(c, x, y, r, e); break;
         }
     }
 
     void drawSlime(Canvas c, float x, float y, float r, Enemy e) {
         float wob = (float) Math.sin(time * 3 + x * 0.02f) * 3;
+        p.setColor(darker(e.color));
+        c.drawOval(new RectF(x - r * 0.9f, y + r * 0.1f, x + r * 0.9f, y + r * 0.9f), p);
         p.setColor(e.color);
-        c.drawCircle(x, y, r * 0.9f + wob * 0.3f, p);
-        c.drawCircle(x - r * 0.4f, y + r * 0.2f, r * 0.62f, p);
-        c.drawCircle(x + r * 0.4f, y + r * 0.2f, r * 0.62f, p);
+        c.drawCircle(x, y, r * 0.85f + wob * 0.3f, p);
+        c.drawCircle(x - r * 0.4f, y + r * 0.2f, r * 0.6f, p);
+        c.drawCircle(x + r * 0.4f, y + r * 0.2f, r * 0.6f, p);
         p.setColor(Color.argb(130, 255, 255, 255));
-        c.drawCircle(x - r * 0.3f, y - r * 0.3f, r * 0.35f, p);
+        c.drawCircle(x - r * 0.32f, y - r * 0.32f, r * 0.34f, p);
+        p.setColor(Color.WHITE);
+        c.drawCircle(x - r * 0.26f, y - r * 0.06f, r * 0.2f, p);
+        c.drawCircle(x + r * 0.26f, y - r * 0.06f, r * 0.2f, p);
         p.setColor(Color.BLACK);
-        c.drawCircle(x - r * 0.25f, y - r * 0.05f, r * 0.12f, p);
-        c.drawCircle(x + r * 0.25f, y - r * 0.05f, r * 0.12f, p);
+        c.drawCircle(x - r * 0.26f, y - r * 0.04f, r * 0.1f, p);
+        c.drawCircle(x + r * 0.26f, y - r * 0.04f, r * 0.1f, p);
     }
 
     void drawGoblin(Canvas c, float x, float y, float r, Enemy e) {
@@ -1793,7 +2479,6 @@ public class GameView extends SurfaceView implements Runnable {
         earL.lineTo(x - r * 0.25f, y - r * 0.85f);
         earL.close();
         c.drawPath(earL, p);
-
         Path earR = new Path();
         earR.moveTo(x + r * 0.4f, y - r * 0.5f);
         earR.lineTo(x + r * 0.95f, y - r * 0.9f);
@@ -1802,15 +2487,24 @@ public class GameView extends SurfaceView implements Runnable {
         c.drawPath(earR, p);
 
         p.setColor(e.color);
-        c.drawRoundRect(new RectF(x - r * 0.6f, y - r * 0.3f, x + r * 0.6f, y + r * 0.85f), 6, 6, p);
+        c.drawRoundRect(new RectF(x - r * 0.6f, y - r * 0.3f, x + r * 0.6f, y + r * 0.85f), 8, 8, p);
+        p.setColor(Color.argb(70, 0, 0, 0));
+        c.drawRoundRect(new RectF(x - r * 0.35f, y + r * 0.25f, x + r * 0.35f, y + r * 0.7f), 5, 5, p);
+        p.setColor(e.color);
         c.drawCircle(x, y - r * 0.5f, r * 0.55f, p);
-
         p.setColor(Color.YELLOW);
-        c.drawCircle(x - r * 0.2f, y - r * 0.5f, r * 0.13f, p);
-        c.drawCircle(x + r * 0.2f, y - r * 0.5f, r * 0.13f, p);
+        c.drawCircle(x - r * 0.2f, y - r * 0.5f, r * 0.14f, p);
+        c.drawCircle(x + r * 0.2f, y - r * 0.5f, r * 0.14f, p);
         p.setColor(Color.BLACK);
         c.drawCircle(x - r * 0.2f, y - r * 0.5f, r * 0.06f, p);
         c.drawCircle(x + r * 0.2f, y - r * 0.5f, r * 0.06f, p);
+
+        // Dagger
+        p.setColor(Color.rgb(200, 200, 210));
+        p.setStrokeWidth(4);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        c.drawLine(x + r * 0.55f, y + r * 0.1f, x + r * 1.1f, y - r * 0.4f, p);
+        p.setStrokeCap(Paint.Cap.BUTT);
     }
 
     void drawSkeleton(Canvas c, float x, float y, float r, Enemy e) {
@@ -1819,6 +2513,8 @@ public class GameView extends SurfaceView implements Runnable {
         p.setColor(Color.BLACK);
         c.drawCircle(x - r * 0.2f, y - r * 0.35f, r * 0.15f, p);
         c.drawCircle(x + r * 0.2f, y - r * 0.35f, r * 0.15f, p);
+        p.setColor(Color.rgb(230, 230, 220));
+        c.drawRect(x - r * 0.25f, y - r * 0.05f, x + r * 0.25f, y + r * 0.08f, p);
 
         p.setColor(Color.rgb(230, 230, 220));
         p.setStyle(Paint.Style.STROKE);
@@ -1830,12 +2526,23 @@ public class GameView extends SurfaceView implements Runnable {
         c.drawLine(x - r * 0.3f, y + r * 0.15f, x - r * 0.5f, y + r * 0.55f, p);
         c.drawLine(x + r * 0.3f, y + r * 0.15f, x + r * 0.5f, y + r * 0.55f, p);
         p.setStyle(Paint.Style.FILL);
+
+        // Rusty sword
+        p.setColor(Color.rgb(160, 140, 120));
+        p.setStrokeWidth(4);
+        c.drawLine(x + r * 0.5f, y + r * 0.1f, x + r * 1.0f, y - r * 0.55f, p);
     }
 
     void drawOrc(Canvas c, float x, float y, float r, Enemy e) {
+        p.setColor(darker(e.color));
+        c.drawCircle(x - r * 0.75f, y - r * 0.2f, r * 0.35f, p);
+        c.drawCircle(x + r * 0.75f, y - r * 0.2f, r * 0.35f, p);
+
         p.setColor(e.color);
-        c.drawRoundRect(new RectF(x - r * 0.8f, y - r * 0.4f, x + r * 0.8f, y + r * 0.9f), 12, 12, p);
+        c.drawRoundRect(new RectF(x - r * 0.8f, y - r * 0.4f, x + r * 0.8f, y + r * 0.9f), 14, 14, p);
         c.drawCircle(x, y - r * 0.5f, r * 0.6f, p);
+        p.setColor(Color.argb(70, 0, 0, 0));
+        c.drawRoundRect(new RectF(x - r * 0.45f, y + r * 0.15f, x + r * 0.45f, y + r * 0.75f), 8, 8, p);
 
         p.setColor(Color.WHITE);
         Path tuskL = new Path();
@@ -1844,7 +2551,6 @@ public class GameView extends SurfaceView implements Runnable {
         tuskL.lineTo(x - r * 0.1f, y - r * 0.18f);
         tuskL.close();
         c.drawPath(tuskL, p);
-
         Path tuskR = new Path();
         tuskR.moveTo(x + r * 0.28f, y - r * 0.25f);
         tuskR.lineTo(x + r * 0.38f, y + 0.02f);
@@ -1855,6 +2561,13 @@ public class GameView extends SurfaceView implements Runnable {
         p.setColor(Color.RED);
         c.drawCircle(x - r * 0.25f, y - r * 0.55f, r * 0.12f, p);
         c.drawCircle(x + r * 0.25f, y - r * 0.55f, r * 0.12f, p);
+
+        // Club
+        p.setColor(Color.rgb(110, 80, 50));
+        p.setStrokeWidth(8);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        c.drawLine(x + r * 0.7f, y + r * 0.1f, x + r * 1.15f, y - r * 0.55f, p);
+        p.setStrokeCap(Paint.Cap.BUTT);
     }
 
     void drawWraith(Canvas c, float x, float y, float r, Enemy e) {
@@ -1874,8 +2587,12 @@ public class GameView extends SurfaceView implements Runnable {
         c.drawPath(body, p);
         p.setAlpha(255);
         p.setColor(Color.rgb(255, 255, 200));
-        c.drawCircle(x - r * 0.2f, y - r * 0.4f, r * 0.13f, p);
-        c.drawCircle(x + r * 0.2f, y - r * 0.4f, r * 0.13f, p);
+        c.drawCircle(x - r * 0.2f, y - r * 0.4f, r * 0.14f, p);
+        c.drawCircle(x + r * 0.2f, y - r * 0.4f, r * 0.14f, p);
+        p.setColor(Color.rgb(180, 230, 255));
+        p.setAlpha(120);
+        c.drawCircle(x, y - r * 0.1f, r * 0.25f, p);
+        p.setAlpha(255);
     }
 
     void drawDemon(Canvas c, float x, float y, float r, Enemy e) {
@@ -1886,7 +2603,6 @@ public class GameView extends SurfaceView implements Runnable {
         hornL.lineTo(x - r * 0.2f, y - r * 0.95f);
         hornL.close();
         c.drawPath(hornL, p);
-
         Path hornR = new Path();
         hornR.moveTo(x + r * 0.4f, y - r * 0.85f);
         hornR.lineTo(x + r * 0.62f, y - r * 1.35f);
@@ -1894,13 +2610,29 @@ public class GameView extends SurfaceView implements Runnable {
         hornR.close();
         c.drawPath(hornR, p);
 
-        p.setColor(e.color);
-        c.drawRoundRect(new RectF(x - r * 0.7f, y - r * 0.3f, x + r * 0.7f, y + r * 0.85f), 8, 8, p);
-        c.drawCircle(x, y - r * 0.45f, r * 0.55f, p);
+        // Wings
+        p.setColor(darker(e.color));
+        p.setAlpha(200);
+        Path wingL = new Path();
+        wingL.moveTo(x - r * 0.6f, y - r * 0.2f);
+        wingL.lineTo(x - r * 1.35f, y - r * 0.7f);
+        wingL.lineTo(x - r * 1.1f, y + r * 0.1f);
+        wingL.close();
+        c.drawPath(wingL, p);
+        Path wingR = new Path();
+        wingR.moveTo(x + r * 0.6f, y - r * 0.2f);
+        wingR.lineTo(x + r * 1.35f, y - r * 0.7f);
+        wingR.lineTo(x + r * 1.1f, y + r * 0.1f);
+        wingR.close();
+        c.drawPath(wingR, p);
+        p.setAlpha(255);
 
+        p.setColor(e.color);
+        c.drawRoundRect(new RectF(x - r * 0.7f, y - r * 0.3f, x + r * 0.7f, y + r * 0.85f), 10, 10, p);
+        c.drawCircle(x, y - r * 0.45f, r * 0.55f, p);
         p.setColor(Color.YELLOW);
-        c.drawCircle(x - r * 0.2f, y - r * 0.45f, r * 0.11f, p);
-        c.drawCircle(x + r * 0.2f, y - r * 0.45f, r * 0.11f, p);
+        c.drawCircle(x - r * 0.2f, y - r * 0.45f, r * 0.12f, p);
+        c.drawCircle(x + r * 0.2f, y - r * 0.45f, r * 0.12f, p);
     }
 
     void drawCultist(Canvas c, float x, float y, float r, Enemy e) {
@@ -1911,13 +2643,19 @@ public class GameView extends SurfaceView implements Runnable {
         robe.lineTo(x + r * 0.85f, y + r * 0.85f);
         robe.close();
         c.drawPath(robe, p);
-
         p.setColor(darker(e.color));
         c.drawCircle(x, y - r * 0.5f, r * 0.5f, p);
 
         p.setColor(Color.rgb(255, 200, 50));
-        c.drawCircle(x - r * 0.15f, y - r * 0.5f, r * 0.09f, p);
-        c.drawCircle(x + r * 0.15f, y - r * 0.5f, r * 0.09f, p);
+        c.drawCircle(x - r * 0.15f, y - r * 0.5f, r * 0.1f, p);
+        c.drawCircle(x + r * 0.15f, y - r * 0.5f, r * 0.1f, p);
+
+        // Rune circle under
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(2);
+        p.setColor(Color.argb(120, 255, 200, 100));
+        c.drawCircle(x, y + r * 0.6f, r * 0.7f, p);
+        p.setStyle(Paint.Style.FILL);
 
         p.setColor(Color.rgb(120, 80, 40));
         p.setStrokeWidth(4);
@@ -1925,16 +2663,26 @@ public class GameView extends SurfaceView implements Runnable {
         c.drawLine(x + r * 0.65f, y - r * 0.85f, x + r * 0.75f, y + r * 0.85f, p);
         p.setStyle(Paint.Style.FILL);
         p.setColor(Color.rgb(255, 150, 50));
-        c.drawCircle(x + r * 0.7f, y - r * 0.95f, r * 0.16f, p);
+        p.setAlpha(150);
+        p.setMaskFilter(new BlurMaskFilter(9, BlurMaskFilter.Blur.NORMAL));
+        c.drawCircle(x + r * 0.7f, y - r * 0.95f, r * 0.2f, p);
+        p.setMaskFilter(null);
+        p.setAlpha(255);
+        p.setColor(Color.WHITE);
+        c.drawCircle(x + r * 0.7f, y - r * 0.95f, r * 0.08f, p);
     }
 
     void drawGolem(Canvas c, float x, float y, float r, Enemy e) {
-        p.setColor(e.color);
-        c.drawRoundRect(new RectF(x - r * 0.9f, y - r * 0.55f, x + r * 0.9f, y + r * 0.85f), 8, 8, p);
-        c.drawRoundRect(new RectF(x - r * 0.6f, y - r * 1.1f, x + r * 0.6f, y - r * 0.35f), 8, 8, p);
+        p.setColor(darker(e.color));
+        c.drawRoundRect(new RectF(x - r * 1.05f, y - r * 0.2f, x - r * 0.7f, y + r * 0.7f), 8, 8, p);
+        c.drawRoundRect(new RectF(x + r * 0.7f, y - r * 0.2f, x + r * 1.05f, y + r * 0.7f), 8, 8, p);
 
-        p.setColor(Color.rgb(60, 60, 60));
-        p.setStrokeWidth(2);
+        p.setColor(e.color);
+        c.drawRoundRect(new RectF(x - r * 0.9f, y - r * 0.55f, x + r * 0.9f, y + r * 0.85f), 10, 10, p);
+        c.drawRoundRect(new RectF(x - r * 0.6f, y - r * 1.1f, x + r * 0.6f, y - r * 0.35f), 10, 10, p);
+
+        p.setColor(Color.rgb(50, 50, 50));
+        p.setStrokeWidth(2.5f);
         p.setStyle(Paint.Style.STROKE);
         c.drawLine(x - r * 0.35f, y - r * 0.5f, x - r * 0.1f, y - r * 0.15f, p);
         c.drawLine(x + r * 0.15f, y - r * 0.4f, x + r * 0.4f, y - r * 0.05f, p);
@@ -1942,20 +2690,58 @@ public class GameView extends SurfaceView implements Runnable {
         p.setStyle(Paint.Style.FILL);
 
         p.setColor(Color.rgb(255, 100, 0));
-        c.drawCircle(x - r * 0.25f, y - r * 0.72f, r * 0.11f, p);
-        c.drawCircle(x + r * 0.25f, y - r * 0.72f, r * 0.11f, p);
+        p.setAlpha(170);
+        p.setMaskFilter(new BlurMaskFilter(10, BlurMaskFilter.Blur.NORMAL));
+        c.drawCircle(x, y + 0.2f, r * 0.25f, p);
+        p.setMaskFilter(null);
+        p.setAlpha(255);
+        c.setColor(Color.rgb(255, 180, 80));
+        c.drawCircle(x, y + 0.2f, r * 0.14f, p);
+
+        p.setColor(Color.rgb(255, 100, 0));
+        c.drawCircle(x - r * 0.25f, y - r * 0.72f, r * 0.12f, p);
+        c.drawCircle(x + r * 0.25f, y - r * 0.72f, r * 0.12f, p);
+    }
+
+    void drawSpider(Canvas c, float x, float y, float r, Enemy e) {
+        // Legs
+        p.setColor(darker(e.color));
+        p.setStrokeWidth(4);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        for (int i = 0; i < 4; i++) {
+            float off = (i - 1.5f) * r * 0.28f;
+            c.drawLine(x, y, x - r * 0.9f, y - r * 0.5f + off, p);
+            c.drawLine(x, y, x + r * 0.9f, y - r * 0.5f + off, p);
+            c.drawLine(x, y + r * 0.2f, x - r * 0.8f, y + r * 0.7f + off * 0.5f, p);
+            c.drawLine(x, y + r * 0.2f, x + r * 0.8f, y + r * 0.7f + off * 0.5f, p);
+        }
+        p.setStrokeCap(Paint.Cap.BUTT);
+
+        p.setColor(e.color);
+        c.drawCircle(x, y + r * 0.2f, r * 0.55f, p);
+        c.drawCircle(x, y - r * 0.3f, r * 0.42f, p);
+        p.setColor(Color.argb(90, 255, 255, 255));
+        c.drawCircle(x - r * 0.15f, y + r * 0.1f, r * 0.2f, p);
+
+        p.setColor(Color.RED);
+        c.drawCircle(x - r * 0.16f, y - r * 0.38f, r * 0.09f, p);
+        c.drawCircle(x + r * 0.16f, y - r * 0.38f, r * 0.09f, p);
+        p.setColor(Color.WHITE);
+        c.drawCircle(x - r * 0.16f, y - r * 0.38f, r * 0.04f, p);
+        c.drawCircle(x + r * 0.16f, y - r * 0.38f, r * 0.04f, p);
     }
 
     void drawCompanion(Canvas c, Companion comp) {
-        p.setColor(Color.argb(80, 0, 0, 0));
-        c.drawOval(new RectF(comp.x - 16, comp.y + 12, comp.x + 16, comp.y + 22), p);
+        p.setColor(Color.argb(85, 0, 0, 0));
+        c.drawOval(new RectF(comp.x - 16, comp.y + 12, comp.x + 16, comp.y + 24), p);
         p.setColor(comp.color);
         c.drawCircle(comp.x, comp.y, 18, p);
-        p.setColor(Color.WHITE);
-        p.setAlpha(110);
-        c.drawCircle(comp.x - 5, comp.y - 5, 6, p);
-        p.setAlpha(255);
-        drawBar(c, comp.x - 20, comp.y - 32, 40, 6, comp.hp / comp.maxHp, Color.CYAN);
+        p.setColor(Color.argb(100, 255, 255, 255));
+        c.drawCircle(comp.x - 6, comp.y - 6, 7, p);
+        p.setColor(darker(comp.color));
+        c.drawCircle(comp.x - 14, comp.y - 2, 6, p);
+        c.drawCircle(comp.x + 14, comp.y - 2, 6, p);
+        drawBar(c, comp.x - 20, comp.y - 34, 40, 6, comp.hp / comp.maxHp, Color.CYAN);
     }
 
     void drawDrop(Canvas c, Drop d) {
@@ -1968,7 +2754,7 @@ public class GameView extends SurfaceView implements Runnable {
         Paint beam = new Paint();
         beam.setShader(new LinearGradient(d.x, d.y - 160, d.x, d.y + 20,
                 Color.argb(0, 255, 255, 255),
-                Color.argb(100, Color.red(d.item.rarityColor()),
+                Color.argb(110, Color.red(d.item.rarityColor()),
                         Color.green(d.item.rarityColor()),
                         Color.blue(d.item.rarityColor())),
                 Shader.TileMode.CLAMP));
@@ -2065,6 +2851,7 @@ public class GameView extends SurfaceView implements Runnable {
         if (hero == null) return;
         for (int i = 0; i < 3; i++) {
             Ability a = hero.abilities[i];
+            if (a == null) continue;
             float bx = W - 80 - i * 110;
             float by = H - 80;
             float r = 52;
@@ -2075,6 +2862,8 @@ public class GameView extends SurfaceView implements Runnable {
 
             p.setColor(ready ? a.color : Color.rgb(55, 55, 70));
             c.drawCircle(bx, by, r, p);
+
+            drawSkillIcon(c, bx, by - 2, r * 0.58f, a.icon, a.color);
 
             if (!ready) {
                 float pct = a.timer / a.cooldown;
@@ -2103,14 +2892,10 @@ public class GameView extends SurfaceView implements Runnable {
                 p.setAlpha(255);
             }
 
-            tp.setTextSize(26);
-            tp.setColor(Color.WHITE);
-            tp.setFakeBoldText(true);
-            c.drawText(a.shortName, bx, by + 6, tp);
-
             if (!ready) {
                 tp.setTextSize(18);
                 tp.setColor(Color.YELLOW);
+                tp.setFakeBoldText(true);
                 c.drawText((int) Math.ceil(a.timer) + "", bx, by + 26, tp);
             }
         }
@@ -2151,10 +2936,10 @@ public class GameView extends SurfaceView implements Runnable {
         p.setStyle(Paint.Style.FILL);
 
         tp.setTextAlign(Paint.Align.CENTER);
-        tp.setTextSize(r * 0.75f);
+        tp.setTextSize(r * 0.72f);
         tp.setColor(Color.WHITE);
         tp.setFakeBoldText(true);
-        c.drawText(label, x, y + r * 0.28f, tp);
+        c.drawText(label, x, y + r * 0.26f, tp);
     }
 
     void drawInventory(Canvas c) {
@@ -2404,6 +3189,336 @@ public class GameView extends SurfaceView implements Runnable {
         drawButton(c, W / 2f, H * 0.78f, W * 0.6f, 110, "CONTINUE", Color.rgb(100, 200, 100));
     }
 
+    void drawSkillsMenu(Canvas c) {
+        c.drawColor(Color.rgb(18, 14, 28));
+        tp.setTextSize(44);
+        tp.setColor(Color.rgb(255, 210, 110));
+        tp.setFakeBoldText(true);
+        c.drawText("CHOOSE 3 SKILLS", W / 2f, 100, tp);
+
+        tp.setTextSize(24);
+        tp.setColor(Color.LTGRAY);
+        tp.setFakeBoldText(false);
+        c.drawText("Tap a skill to toggle. Tap SAVE when ready.", W / 2f, 148, tp);
+
+        if (hero == null) return;
+        List<SkillDef> pool = classSkillDefs.get(hero.classId);
+        float cardH = 150;
+        float gap = 18;
+        float startY = 200;
+
+        for (int i = 0; i < pool.size(); i++) {
+            SkillDef d = pool.get(i);
+            float cy = startY + i * (cardH + gap);
+            boolean selected = skillSelection.contains(d.id);
+            int idx = skillSelection.indexOf(d.id);
+
+            p.setColor(selected ? Color.rgb(58, 44, 88) : Color.rgb(32, 26, 46));
+            c.drawRoundRect(new RectF(30, cy, W - 30, cy + cardH), 16, 16, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(selected ? 4 : 2);
+            p.setColor(selected ? Color.rgb(255, 220, 120) : Color.rgb(80, 70, 110));
+            c.drawRoundRect(new RectF(30, cy, W - 30, cy + cardH), 16, 16, p);
+            p.setStyle(Paint.Style.FILL);
+
+            float ix = 96, iy = cy + cardH / 2f;
+            p.setColor(d.color);
+            p.setAlpha(selected ? 255 : 170);
+            c.drawCircle(ix, iy, 48, p);
+            p.setAlpha(255);
+            drawSkillIcon(c, ix, iy, 30, d.icon, d.color);
+
+            tp.setTextAlign(Paint.Align.LEFT);
+            tp.setTextSize(30);
+            tp.setColor(selected ? Color.WHITE : Color.LTGRAY);
+            tp.setFakeBoldText(true);
+            c.drawText(d.name, 166, cy + 50, tp);
+
+            tp.setTextSize(20);
+            tp.setColor(Color.rgb(190, 185, 210));
+            tp.setFakeBoldText(false);
+            c.drawText(d.desc, 166, cy + 82, tp);
+
+            tp.setTextSize(18);
+            tp.setColor(Color.rgb(150, 200, 255));
+            c.drawText("Cooldown: " + String.format(Locale.US, "%.1f", d.cd) + "s", 166, cy + 112, tp);
+
+            if (selected) {
+                float bx = W - 80, by = cy + cardH / 2f;
+                p.setColor(Color.rgb(255, 210, 90));
+                c.drawCircle(bx, by, 28, p);
+                tp.setTextAlign(Paint.Align.CENTER);
+                tp.setTextSize(30);
+                tp.setColor(Color.BLACK);
+                tp.setFakeBoldText(true);
+                c.drawText((idx + 1) + "", bx, by + 10, tp);
+            } else {
+                float bx = W - 80, by = cy + cardH / 2f;
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(3);
+                p.setColor(Color.rgb(120, 110, 150));
+                c.drawCircle(bx, by, 26, p);
+                p.setStyle(Paint.Style.FILL);
+                tp.setTextAlign(Paint.Align.CENTER);
+                tp.setTextSize(16);
+                tp.setColor(Color.rgb(150, 140, 180));
+                tp.setFakeBoldText(true);
+                c.drawText("TAP", bx, by + 6, tp);
+            }
+        }
+        tp.setTextAlign(Paint.Align.CENTER);
+
+        drawButton(c, W / 2f, H - 90, W * 0.6f, 95,
+                "SAVE (" + skillSelection.size() + "/3)", Color.rgb(100, 180, 100));
+    }
+
+    void tri(Canvas c, float x1, float y1, float x2, float y2, float x3, float y3) {
+        Path path = new Path();
+        path.moveTo(x1, y1);
+        path.lineTo(x2, y2);
+        path.lineTo(x3, y3);
+        path.close();
+        c.drawPath(path, p);
+    }
+
+    void drawSkillIcon(Canvas c, float cx, float cy, float r, int icon, int color) {
+        c.save();
+        c.translate(cx, cy);
+        int savedColor = p.getColor();
+        Paint.Style savedStyle = p.getStyle();
+        p.setStyle(Paint.Style.FILL);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setColor(Color.WHITE);
+        p.setAlpha(255);
+
+        switch (icon) {
+            case 0:
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(r * 0.18f);
+                c.drawArc(new RectF(-r * 0.7f, -r * 0.7f, r * 0.7f, r * 0.7f), 20, 130, false, p);
+                c.drawArc(new RectF(-r * 0.7f, -r * 0.7f, r * 0.7f, r * 0.7f), 200, 130, false, p);
+                p.setStyle(Paint.Style.FILL);
+                tri(c, r * 0.85f, -r * 0.1f, r * 0.35f, -r * 0.55f, r * 0.55f, -r * 0.05f);
+                tri(c, -r * 0.85f, r * 0.1f, -r * 0.35f, r * 0.55f, -r * 0.55f, r * 0.05f);
+                break;
+            case 1:
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(r * 0.16f);
+                for (int i = -1; i <= 1; i++) {
+                    float ox = i * r * 0.35f;
+                    c.drawLine(-r * 0.2f + ox, -r * 0.6f, r * 0.25f + ox, 0, p);
+                    c.drawLine(r * 0.25f + ox, 0, -r * 0.2f + ox, r * 0.6f, p);
+                }
+                break;
+            case 2:
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(r * 0.14f);
+                c.drawCircle(0, 0, r * 0.7f, p);
+                p.setStrokeWidth(r * 0.22f);
+                c.drawLine(-r * 0.4f, 0, r * 0.4f, 0, p);
+                c.drawLine(0, -r * 0.4f, 0, r * 0.4f, p);
+                break;
+            case 3:
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(r * 0.13f);
+                c.drawCircle(0, r * 0.1f, r * 0.58f, p);
+                c.drawCircle(0, r * 0.1f, r * 0.3f, p);
+                p.setStyle(Paint.Style.FILL);
+                tri(c, 0, r * 0.35f, -r * 0.25f, -r * 0.05f, r * 0.25f, -r * 0.05f);
+                break;
+            case 4:
+                Path sh = new Path();
+                sh.moveTo(0, -r * 0.8f);
+                sh.lineTo(r * 0.65f, -r * 0.55f);
+                sh.lineTo(r * 0.6f, r * 0.2f);
+                sh.lineTo(0, r * 0.85f);
+                sh.lineTo(-r * 0.6f, r * 0.2f);
+                sh.lineTo(-r * 0.65f, -r * 0.55f);
+                sh.close();
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(r * 0.13f);
+                c.drawPath(sh, p);
+                c.drawLine(-r * 0.25f, 0, r * 0.25f, 0, p);
+                c.drawLine(0, -r * 0.3f, 0, r * 0.35f, p);
+                break;
+            case 5:
+                p.setColor(Color.rgb(255, 230, 150));
+                Path fl = new Path();
+                fl.moveTo(0, -r * 0.85f);
+                fl.quadTo(r * 0.55f, -r * 0.1f, r * 0.35f, r * 0.5f);
+                fl.quadTo(0, r * 0.9f, -r * 0.35f, r * 0.5f);
+                fl.quadTo(-r * 0.55f, -r * 0.1f, 0, -r * 0.85f);
+                fl.close();
+                c.drawPath(fl, p);
+                p.setColor(Color.WHITE);
+                Path fl2 = new Path();
+                fl2.moveTo(0, -r * 0.25f);
+                fl2.quadTo(r * 0.25f, r * 0.15f, 0, r * 0.55f);
+                fl2.quadTo(-r * 0.25f, r * 0.15f, 0, -r * 0.25f);
+                fl2.close();
+                c.drawPath(fl2, p);
+                break;
+            case 6:
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(r * 0.13f);
+                for (int k = 0; k < 3; k++) {
+                    c.save();
+                    c.rotate(k * 60);
+                    c.drawLine(0, -r * 0.8f, 0, r * 0.8f, p);
+                    c.drawLine(0, -r * 0.55f, r * 0.2f, -r * 0.75f, p);
+                    c.drawLine(0, r * 0.55f, -r * 0.2f, r * 0.75f, p);
+                    c.restore();
+                }
+                break;
+            case 7:
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(r * 0.14f);
+                c.drawArc(new RectF(-r * 0.7f, -r * 0.7f, r * 0.7f, r * 0.7f), 0, 220, false, p);
+                c.drawArc(new RectF(-r * 0.45f, -r * 0.45f, r * 0.45f, r * 0.45f), 180, 220, false, p);
+                p.setStyle(Paint.Style.FILL);
+                c.drawCircle(0, 0, r * 0.15f, p);
+                break;
+            case 8:
+                c.drawCircle(r * 0.25f, -r * 0.3f, r * 0.35f, p);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(r * 0.12f);
+                c.drawLine(-r * 0.1f, r * 0.05f, -r * 0.65f, r * 0.6f, p);
+                c.drawLine(-r * 0.25f, r * 0.3f, -r * 0.55f, r * 0.85f, p);
+                c.drawLine(r * 0.05f, r * 0.3f, -r * 0.25f, r * 0.75f, p);
+                break;
+            case 9:
+                Path z = new Path();
+                z.moveTo(r * 0.2f, -r * 0.85f);
+                z.lineTo(-r * 0.2f, -r * 0.15f);
+                z.lineTo(r * 0.15f, -r * 0.05f);
+                z.lineTo(-r * 0.25f, r * 0.85f);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(r * 0.16f);
+                c.drawPath(z, p);
+                break;
+            case 10:
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(r * 0.12f);
+                c.drawLine(0, r * 0.55f, -r * 0.55f, -r * 0.55f, p);
+                c.drawLine(0, r * 0.55f, 0, -r * 0.75f, p);
+                c.drawLine(0, r * 0.55f, r * 0.55f, -r * 0.55f, p);
+                p.setStyle(Paint.Style.FILL);
+                tri(c, -r * 0.7f, -r * 0.65f, -r * 0.45f, -r * 0.35f, -r * 0.3f, -r * 0.65f);
+                tri(c, -r * 0.18f, -r * 0.88f, r * 0.18f, -r * 0.88f, 0, -r * 0.55f);
+                tri(c, r * 0.7f, -r * 0.65f, r * 0.45f, -r * 0.35f, r * 0.3f, -r * 0.65f);
+                break;
+            case 11:
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(r * 0.13f);
+                c.drawCircle(0, 0, r * 0.45f, p);
+                p.setStyle(Paint.Style.FILL);
+                for (int i = 0; i < 8; i++) {
+                    c.save();
+                    c.rotate(i * 45);
+                    tri(c, 0, -r * 0.88f, -r * 0.17f, -r * 0.5f, r * 0.17f, -r * 0.5f);
+                    c.restore();
+                }
+                break;
+            case 12:
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(r * 0.14f);
+                c.drawLine(-r * 0.65f, r * 0.55f, -r * 0.15f, -r * 0.35f, p);
+                c.drawLine(-r * 0.2f, r * 0.6f, r * 0.3f, -r * 0.3f, p);
+                c.drawLine(r * 0.25f, r * 0.55f, r * 0.65f, -r * 0.15f, p);
+                p.setStyle(Paint.Style.FILL);
+                c.drawCircle(r * 0.2f, -r * 0.55f, r * 0.16f, p);
+                break;
+            case 13:
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(r * 0.12f);
+                for (int i = -1; i <= 1; i++) {
+                    float dx = i * r * 0.45f;
+                    c.drawLine(dx, -r * 0.7f, dx, r * 0.35f, p);
+                }
+                p.setStyle(Paint.Style.FILL);
+                for (int i = -1; i <= 1; i++) {
+                    float dx = i * r * 0.45f;
+                    tri(c, dx, r * 0.78f, dx - r * 0.18f, r * 0.4f, dx + r * 0.18f, r * 0.4f);
+                }
+                break;
+            case 14:
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(r * 0.14f);
+                c.drawLine(-r * 0.65f, r * 0.65f, r * 0.15f, -r * 0.15f, p);
+                p.setStyle(Paint.Style.FILL);
+                tri(c, r * 0.55f, -r * 0.55f, r * 0.05f, -r * 0.35f, r * 0.35f, -r * 0.05f);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(r * 0.09f);
+                for (int i = 0; i < 6; i++) {
+                    float a = (float) (i * Math.PI / 3);
+                    c.drawLine(r * 0.3f + (float) Math.cos(a) * r * 0.3f,
+                            -r * 0.3f + (float) Math.sin(a) * r * 0.3f,
+                            r * 0.3f + (float) Math.cos(a) * r * 0.65f,
+                            -r * 0.3f + (float) Math.sin(a) * r * 0.65f, p);
+                }
+                break;
+            case 15:
+                c.drawCircle(0, -r * 0.15f, r * 0.55f, p);
+                c.drawRoundRect(new RectF(-r * 0.35f, r * 0.15f, r * 0.35f, r * 0.68f), 6, 6, p);
+                p.setColor(Color.BLACK);
+                c.drawCircle(-r * 0.22f, -r * 0.15f, r * 0.17f, p);
+                c.drawCircle(r * 0.22f, -r * 0.15f, r * 0.17f, p);
+                c.drawRect(-r * 0.1f, r * 0.25f, r * 0.1f, r * 0.6f, p);
+                break;
+            case 16:
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(r * 0.14f);
+                c.drawLine(-r * 0.75f, r * 0.75f, r * 0.55f, -r * 0.55f, p);
+                c.drawLine(-r * 0.35f, r * 0.05f, -r * 0.05f, r * 0.35f, p);
+                p.setStyle(Paint.Style.FILL);
+                tri(c, r * 0.85f, -r * 0.85f, r * 0.1f, -r * 0.55f, r * 0.55f, -r * 0.1f);
+                break;
+            case 17:
+                Path drop = new Path();
+                drop.moveTo(0, -r * 0.85f);
+                drop.quadTo(r * 0.55f, -r * 0.05f, r * 0.3f, r * 0.45f);
+                drop.quadTo(0, r * 0.85f, -r * 0.3f, r * 0.45f);
+                drop.quadTo(-r * 0.55f, -r * 0.05f, 0, -r * 0.85f);
+                drop.close();
+                c.drawPath(drop, p);
+                p.setColor(Color.rgb(255, 120, 160));
+                c.drawCircle(0, r * 0.2f, r * 0.18f, p);
+                break;
+            case 18:
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(r * 0.13f);
+                for (int i = 0; i < 8; i++) {
+                    c.save();
+                    c.rotate(i * 45);
+                    c.drawLine(0, -r * 0.25f, 0, -r * 0.85f, p);
+                    c.restore();
+                }
+                p.setStyle(Paint.Style.FILL);
+                c.drawCircle(0, 0, r * 0.28f, p);
+                break;
+            case 19:
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(r * 0.13f);
+                c.drawLine(0, -r * 0.75f, 0, r * 0.75f, p);
+                c.drawArc(new RectF(-r * 0.55f, -r * 0.55f, r * 0.55f, r * 0.15f), 200, 140, false, p);
+                c.drawArc(new RectF(-r * 0.6f, -r * 0.15f, r * 0.6f, r * 0.5f), 200, 140, false, p);
+                c.drawArc(new RectF(-r * 0.45f, r * 0.15f, r * 0.45f, r * 0.7f), 200, 140, false, p);
+                p.setStyle(Paint.Style.FILL);
+                c.drawCircle(-r * 0.55f, -r * 0.45f, r * 0.16f, p);
+                c.drawCircle(r * 0.55f, -r * 0.45f, r * 0.16f, p);
+                break;
+            default:
+                c.drawCircle(0, 0, r * 0.6f, p);
+                break;
+        }
+
+        p.setColor(savedColor);
+        p.setStyle(savedStyle);
+        p.setStrokeCap(Paint.Cap.BUTT);
+        p.setAlpha(255);
+        c.restore();
+    }
+
     void drawButton(Canvas c, float cx, float cy, float w, float h, String label, int color) {
         p.setColor(Color.argb(120, 0, 0, 0));
         c.drawRoundRect(new RectF(cx - w / 2 + 4, cy - h / 2 + 4, cx + w / 2 + 4, cy + h / 2 + 4), 15, 15, p);
@@ -2442,15 +3557,20 @@ public class GameView extends SurfaceView implements Runnable {
                         }
                     }
                 } else if (scene == SCENE_CITY) {
-                    if (y < 200) {
-                        float invDx = x - W * 0.14f, invDy = y - 152;
-                        if (invDx * invDx + invDy * invDy < 50 * 50) {
+                    if (y < 205) {
+                        float invDx = x - W * 0.14f, invDy = y - 160;
+                        if (invDx * invDx + invDy * invDy < 48 * 48) {
                             scene = SCENE_INV;
                             sound.play("click");
                             return true;
                         }
-                        float talDx = x - W * 0.86f, talDy = y - 152;
-                        if (talDx * talDx + talDy * talDy < 50 * 50) {
+                        float sklDx = x - W * 0.50f, sklDy = y - 160;
+                        if (sklDx * sklDx + sklDy * sklDy < 48 * 48) {
+                            openSkills();
+                            return true;
+                        }
+                        float talDx = x - W * 0.86f, talDy = y - 160;
+                        if (talDx * talDx + talDy * talDy < 48 * 48) {
                             scene = SCENE_TALENTS;
                             sound.play("click");
                             return true;
@@ -2579,6 +3699,29 @@ public class GameView extends SurfaceView implements Runnable {
             case SCENE_DEAD:
                 if (y > H * 0.72f && y < H * 0.85f) reviveAtCity();
                 break;
+            case SCENE_SKILLS:
+                handleSkillsTap(x, y);
+                break;
+        }
+    }
+
+    void handleSkillsTap(float x, float y) {
+        if (hero == null) return;
+        if (y > H - 145 && y < H - 35) {
+            confirmSkills();
+            return;
+        }
+        List<SkillDef> pool = classSkillDefs.get(hero.classId);
+        float cardH = 150;
+        float gap = 18;
+        float startY = 200;
+        for (int i = 0; i < pool.size(); i++) {
+            float cy = startY + i * (cardH + gap);
+            if (x > 30 && x < W - 30 && y > cy && y < cy + cardH) {
+                toggleSkill(pool.get(i).id);
+                sound.play("click");
+                return;
+            }
         }
     }
 
@@ -2703,6 +3846,10 @@ public class GameView extends SurfaceView implements Runnable {
             o.put("gold", gold);
             o.put("kills", kills);
 
+            JSONArray sk = new JSONArray();
+            for (int i = 0; i < 3; i++) sk.put(hero.selectedSkills[i]);
+            o.put("skills", sk);
+
             JSONObject hs = new JSONObject();
             hs.put("maxHp", hero.maxHp);
             hs.put("dmg", hero.dmg);
@@ -2785,6 +3932,12 @@ public class GameView extends SurfaceView implements Runnable {
             h.xpNeed = o.getInt("xpNeed");
             h.talentPoints = o.getInt("talentPoints");
 
+            if (o.has("skills")) {
+                JSONArray sk = o.getJSONArray("skills");
+                for (int i = 0; i < 3; i++) h.selectedSkills[i] = sk.optInt(i, i);
+            }
+            buildHeroAbilities(h);
+
             JSONObject hs = o.getJSONObject("hero");
             h.maxHp = (float) hs.getDouble("maxHp");
             h.dmg = (float) hs.getDouble("dmg");
@@ -2819,6 +3972,22 @@ public class GameView extends SurfaceView implements Runnable {
         } catch (Exception e) {}
     }
 
+    static class SkillDef {
+        int id, icon;
+        String name, desc;
+        float cd;
+        int color;
+
+        SkillDef(int id, int icon, String name, String desc, float cd, int color) {
+            this.id = id;
+            this.icon = icon;
+            this.name = name;
+            this.desc = desc;
+            this.cd = cd;
+            this.color = color;
+        }
+    }
+
     static class Interactable {
         float x, y, radius;
         int type, index;
@@ -2829,8 +3998,9 @@ public class GameView extends SurfaceView implements Runnable {
         float x, y, tx, ty, facing = (float) Math.PI / 2;
         float hp, maxHp, dmg, crit, atkSpeed, atkCd, speed, regen, armor, goldMult;
         float lifesteal = 0, chainChance = 0;
-        float rallyTimer = 0, evadeTimer = 0;
+        float rallyTimer = 0, evadeTimer = 0, ironTimer = 0, slowTimer = 0;
         int color, level = 1, xp = 0, xpNeed = 100, talentPoints = 0;
+        int[] selectedSkills = new int[]{0, 1, 2};
         Item[] equip = new Item[6];
         Ability[] abilities = new Ability[3];
 
@@ -2880,32 +4050,6 @@ public class GameView extends SurfaceView implements Runnable {
             }
 
             hp = maxHp;
-            setupAbilities();
-        }
-
-        void setupAbilities() {
-            switch (classId) {
-                case C_WARRIOR:
-                    abilities[0] = new Ability("Whirlwind", "WW", "AoE", 3f, Color.rgb(200, 60, 60));
-                    abilities[1] = new Ability("Charge", "CH", "Dash", 6f, Color.rgb(200, 120, 60));
-                    abilities[2] = new Ability("Rally", "RL", "Heal", 15f, Color.rgb(80, 200, 100));
-                    break;
-                case C_MAGE:
-                    abilities[0] = new Ability("Fireball", "FB", "Burst", 3f, Color.rgb(220, 120, 40));
-                    abilities[1] = new Ability("Frost Nova", "FN", "Slow", 8f, Color.rgb(80, 180, 220));
-                    abilities[2] = new Ability("Teleport", "TP", "Blink", 10f, Color.rgb(120, 80, 220));
-                    break;
-                case C_HUNTER:
-                    abilities[0] = new Ability("Multi-shot", "MS", "Burst", 4f, Color.rgb(100, 200, 100));
-                    abilities[1] = new Ability("Trap", "TR", "Ground", 8f, Color.rgb(180, 140, 60));
-                    abilities[2] = new Ability("Evasion", "EV", "Dodge", 15f, Color.rgb(200, 200, 100));
-                    break;
-                case C_NECRO:
-                    abilities[0] = new Ability("Summon", "SM", "Pet", 12f, Color.rgb(180, 180, 180));
-                    abilities[1] = new Ability("Bone Spear", "BS", "Pierce", 5f, Color.rgb(220, 220, 220));
-                    abilities[2] = new Ability("Life Drain", "LD", "Drain", 10f, Color.rgb(180, 60, 120));
-                    break;
-            }
         }
 
         void applyItem(Item it) {
@@ -2934,18 +4078,12 @@ public class GameView extends SurfaceView implements Runnable {
     }
 
     static class Ability {
-        String name, shortName, desc;
-        float cooldown, timer;
-        int color;
-
-        Ability(String n, String sn, String d, float cd, int col) {
-            name = n;
-            shortName = sn;
-            desc = d;
-            cooldown = cd;
-            color = col;
-            timer = 0;
-        }
+        int id = 0;
+        int icon = 0;
+        String name = "";
+        String desc = "";
+        float cooldown = 1f, timer = 0;
+        int color = Color.WHITE;
     }
 
     static class Enemy {
@@ -2957,8 +4095,9 @@ public class GameView extends SurfaceView implements Runnable {
 
     static class Proj {
         float x, y, vx, vy, dmg, life = 3;
+        float aoeRadius = 0;
         int color;
-        boolean hostile, crit, pierce, fromPlayer;
+        boolean hostile, crit, pierce, fromPlayer, slow;
 
         Proj(float x, float y, float vx, float vy, float dmg, int color, boolean hostile, boolean crit) {
             this.x = x;
@@ -2981,6 +4120,7 @@ public class GameView extends SurfaceView implements Runnable {
     static class Pool {
         float x, y, r, maxR, dmg, life = 3, hitCd = 0.5f;
         boolean isTrap;
+        int color = ORANGE;
     }
 
     static class Drop {
