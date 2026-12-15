@@ -2695,7 +2695,7 @@ public class GameView extends SurfaceView implements Runnable {
         c.drawCircle(x, y + 0.2f, r * 0.25f, p);
         p.setMaskFilter(null);
         p.setAlpha(255);
-        c.setColor(Color.rgb(255, 180, 80));
+        p.setColor(Color.rgb(255, 180, 80));
         c.drawCircle(x, y + 0.2f, r * 0.14f, p);
 
         p.setColor(Color.rgb(255, 100, 0));
